@@ -1,6 +1,6 @@
 # Team Sync
 
-Sincroniza una carpeta entre varios equipos con Java 21. Cada equipo puede crear, editar y borrar archivos. El cliente incluye un panel web local. El servidor coordina las invitaciones y reenvía bloques cifrados en memoria. No guarda archivos, rutas ni inventarios de contenido. Necesitas el servidor y al menos un equipo conectado que tenga la versión buscada.
+Sincroniza una carpeta entre varios equipos con Java 21. Cada equipo puede crear, editar y borrar archivos. El cliente se maneja desde un icono junto al reloj; también incluye un panel web local. El servidor coordina las invitaciones y reenvía bloques cifrados en memoria. No guarda archivos, rutas ni inventarios de contenido. Necesitas el servidor y al menos un equipo conectado que tenga la versión buscada.
 
 ```text
 Equipo A  ── HTTPS / WSS ──►  Relé  ◄── HTTPS / WSS ──  Equipo B

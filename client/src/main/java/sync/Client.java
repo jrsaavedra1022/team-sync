@@ -320,7 +320,8 @@ public class Client {
       System.out.println("tray | web | join | run | status | resolve <relative-path>");
       return;
     }
-    if (args.length > 0 && args[0].equals("tray")) {
+    String action = args.length == 0 ? "tray" : args[0];
+    if (action.equals("tray")) {
       // Spring pone java.awt.headless=true salvo que ya esté definido.
       System.setProperty("java.awt.headless", "false");
       System.setProperty("apple.awt.UIElement", "true");
@@ -329,7 +330,6 @@ public class Client {
     if (Files.getFileStore(HOME).supportsFileAttributeView("posix"))
       Files.setPosixFilePermissions(
           HOME, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
-    String action = args.length == 0 ? "web" : args[0];
     if (action.equals("status")) {
       Profile p = JSON.readValue(CONFIG.toFile(), Profile.class);
       System.out.println("Fingerprint: " + p.id() + "\nFolder: " + p.root);

@@ -4,6 +4,7 @@
 
 - Servidor sin estado: con `SYNC_CONFIG` lee un archivo de solo lectura con grupos y un usuario con contraseña por miembro. No guarda equipos ni invitaciones, así que sirve en pods efímeros. Los tokens se firman con HMAC. Quitar un usuario del archivo corta su acceso sin reiniciar. Límite de equipos conectados por usuario.
 - El cliente se registra con usuario y contraseña (CLI y panel local). El modo con invitaciones sigue disponible.
+- Sin argumentos el cliente abre el icono de bandeja; el panel en el navegador se pide con `web`.
 - Comando `tray`: icono en la bandeja con estado por color y una ventana para registrarse, conectar y desconectar, sin navegador. El panel local incorpora los mismos botones.
 - El máximo por archivo pasa a 500 MiB por defecto. El límite, la revisión completa y la limpieza se configuran desde la ventana del icono.
 - Nueva prueba `tests/stateless.py` y `deploy/team-user.py` para generar usuarios.

@@ -31,10 +31,10 @@ Para distribuir el cliente, copia únicamente `sync-client.jar` a una máquina c
 
 ## Registro
 
-1. Si recibiste el JAR, ejecuta `java -jar sync-client.jar` desde su directorio. Si ya lo iniciaste al compilar, deja esa terminal abierta.
-2. Abre el enlace completo que imprime el cliente. Es privado, funciona en ese equipo y cambia al reiniciar. El panel de administración del servidor tiene otra dirección.
+1. Si recibiste el JAR, ábrelo con doble clic o ejecuta `java -jar sync-client.jar` desde su directorio. Aparece el icono junto al reloj y, si todavía no hay perfil, la ventana de acceso.
+2. Sin bandeja del sistema, o si lo arrancas con `java -jar sync-client.jar web`, abre el enlace completo que imprime el cliente. Es privado, funciona en ese equipo y cambia al reiniciar. El panel de administración del servidor tiene otra dirección.
 3. Introduce la dirección base del servidor, por ejemplo `https://sync.example.org`, un nombre para este equipo y la ruta absoluta de una carpeta nueva. Elige una ubicación independiente del repositorio, del perfil y de otros sincronizadores. Si la carpeta contiene archivos compatibles, se compartirán con todo el grupo.
-4. Escribe tu usuario y tu contraseña, confirma el alcance y pulsa **Vincular equipo**. Con el servidor sin estado el equipo queda vinculado al instante. Por terminal, `join` pide el código de invitación: pulsa Intro para dejarlo vacío y escribir usuario y contraseña.
+4. Escribe tu usuario y tu contraseña, confirma el alcance y pulsa **Sign in** (en el panel web, **Link device**). Con el servidor sin estado el equipo queda vinculado al instante. Por terminal, `join` pide el código de invitación: pulsa Intro para dejarlo vacío y escribir usuario y contraseña.
 5. Con el modo de invitaciones, pega el código en lugar de usuario y contraseña y compara la huella completa con el administrador hasta que apruebe el equipo. Después deja el agente activo y comprueba que hay otro equipo conectado al mismo grupo.
 
 Tu contraseña solo se usa en el alta. El cliente guarda el token que le entrega el servidor, no la contraseña. Un usuario puede conectar varios equipos a la vez hasta el límite que fije el administrador. Si el administrador te retira o cambia tu acceso, el cliente se detiene con `Autorización denegada`. Pide credenciales nuevas y registra el equipo en un perfil limpio.
@@ -43,7 +43,7 @@ El administrador determina el grupo al emitir la invitación. Cada perfil sincro
 
 ## Icono en la bandeja
 
-`java -jar sync-client.jar tray` añade un icono junto al reloj (barra de menú en macOS) y no usa el navegador. Un clic abre una ventana pequeña:
+`java -jar sync-client.jar`, o `tray`, añade un icono junto al reloj (barra de menú en macOS) y no usa el navegador. Un clic abre una ventana pequeña:
 
 - Sin perfil, pide servidor, nombre del equipo, carpeta, usuario y contraseña. También admite un código de invitación.
 - Con perfil, muestra un interruptor para conectar y desconectar y, debajo, **Sync now**.
@@ -53,7 +53,7 @@ El color del icono indica el estado: azul conectado (gira mientras transfiere), 
 
 - **Sync now** adelanta el escaneo completo de la carpeta, envía el resumen a los pares conectados y, si no había conexión, salta la espera del reintento. Sin otro equipo conectado no hay con quién sincronizar y el estado será "Esperando otros equipos".
 - **Disconnect** cierra la conexión y deja de vigilar la carpeta. Al conectar se reconcilian los cambios de ambos lados, y los borrados hechos mientras tanto se propagan igual que cualquier otro.
-- Si tu sistema no tiene bandeja, `tray` lo indica y continúa como `web`, con el panel local.
+- Es el modo por defecto. Para usar el panel en el navegador, ejecuta `java -jar sync-client.jar web`. Si tu sistema no tiene bandeja, el cliente lo indica y continúa así.
 - En Linux la bandeja depende del escritorio. En GNOME suele requerir una extensión de indicadores.
 
 ## Comprobar la sincronización
