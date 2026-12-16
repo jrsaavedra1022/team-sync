@@ -1,0 +1,43 @@
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:#f3f6f9;color:#132e40;font:15px/1.5 system-ui,sans-serif}
+header{background:#102b3a;color:white}
+main,nav{width:min(1010px,92%);margin:auto}
+nav,.heading,.row,strong,.actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+nav,.heading,.row{justify-content:space-between}
+nav{padding:16px 0}
+strong{font-size:20px}
+span{background:#80e3c9;color:#103547;padding:0 8px;border-radius:9px;font-size:24px}
+main{padding:5vh 0}
+.grid{display:grid;grid-template-columns:1.9fr 1fr;gap:24px;align-items:start;margin-top:20px}
+article{min-width:0}
+section,aside,.device{background:white;border:1px solid #dbe4e9;border-radius:16px;padding:24px;min-width:0;overflow-wrap:anywhere}
+#welcome{max-width:430px;margin:6vh auto;padding:32px}
+h1,h2,h3,p{margin:0}
+h1,h2{letter-spacing:-.03em}
+h2{font-size:20px}
+h3{font-size:16px}
+small{font-weight:700;color:#096858;letter-spacing:.11em}
+p{margin:8px 0 16px;color:#52667b}
+label{display:block;font-weight:550;margin:16px 0;font-size:14px}
+input,button{border:1px solid #b9cad7;border-radius:8px;font:inherit;padding:10px 14px}
+input{width:100%;margin-top:5px}
+input:focus,button:focus-visible{outline:3px solid #89cdd0}
+button{background:#096858;color:white;font-weight:600;cursor:pointer;border:0}
+form button{width:100%}
+button:hover{filter:brightness(.92)}
+button:disabled{opacity:.6}
+.secondary,#exit{color:#0b5d52;background:#e3f0ef}
+.danger{color:#94372e;background:#fbeeea}
+#summary,code,#message{background:#e0f1ed;color:#07584b;padding:12px 16px;border-radius:10px}
+#summary{font-weight:600}
+code{display:block;background:#f3f6f9;color:#334e5f;margin:10px 0;font-size:13px;overflow-wrap:anywhere}
+#message{color:#972c24;background:#ffede7;margin-bottom:18px}
+.device{margin-top:12px}
+b{padding:5px 11px;border-radius:20px;font-size:13px;color:#445464;background:#eef2f6}
+.online{color:#076454;background:#daf6e9}
+.waiting{color:#884b0d;background:#fff2db}
+hr{border:none;border-top:1px solid #dbe4e9;margin:24px 0}
+.actions{justify-content:flex-end}
+.actions button{font-size:14px}
+@media(max-width:760px){.grid{grid-template-columns:1fr}main{padding-top:24px}}

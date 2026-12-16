@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Team Sync · Administración</title>
+<link rel="stylesheet" href="/admin.css">
+<script defer src="/admin.js"></script>
+<header><nav><strong><span>⇄</span> Team Sync</strong><button id="exit" hidden>Salir</button></nav></header>
+<main>
+  <div id="message" role="alert" hidden></div>
+  <section id="welcome">
+    <small>ADMINISTRACIÓN</small>
+    <h1>Accede a Team Sync</h1>
+    <p>Gestiona equipos e invitaciones de tu servidor.</p>
+    <form id="login" method="post">
+      <label>Usuario<input name="username" required autocomplete="username"></label>
+      <label>Contraseña<input type="password" name="password" required autocomplete="current-password" maxlength="256"></label>
+      <button>Iniciar sesión</button>
+    </form>
+  </section>
+  <div id="board" hidden>
+    <div class="heading"><div><small>ADMINISTRACIÓN</small><h1>Equipos</h1></div><button id="refresh" class="secondary">Actualizar</button></div>
+    <div class="grid">
+      <article><div id="summary"></div><div id="devices"></div></article>
+      <aside>
+        <h2>Invitar equipo</h2>
+        <p>Los equipos de un grupo comparten archivos, cambios y borrados.</p>
+        <form id="invite">
+          <label>Grupo<input name="group" value="Equipo" maxlength="48" list="groups" required></label>
+          <datalist id="groups"></datalist>
+          <button>Crear invitación</button>
+        </form>
+        <div id="ticket" hidden>
+          <p>Comparte este código por un canal privado. Solo sirve una vez.</p>
+          <code id="code"></code>
+          <button id="copy" class="secondary">Copiar código</button>
+          <p id="expires"></p>
+        </div>
+        <hr>
+        <h3>Servidor para los clientes</h3>
+        <code id="address"></code>
+        <p>Antes de aprobar, compara la huella completa con la que muestra el equipo.</p>
+      </aside>
+    </div>
+  </div>
+</main>
+</html>

@@ -7,6 +7,7 @@ data:
   SERVER_PORT: "8787"
   SYNC_SERVER_HOME: /data/state
   SYNC_ADMIN_FILE: /run/team-sync/admin.key
+  SYNC_WEB_USER: "teamSync"
   JAVA_TOOL_OPTIONS: "-Xms32m -Xmx192m -XX:+UseSerialGC"
 ---
 apiVersion: v1
@@ -45,10 +46,16 @@ spec:
           type: RuntimeDefault
       containers:
         - name: relay
-          image: team-sync:0.3.0
+          image: team-sync:0.4.0
           ports:
             - name: http
               containerPort: 8787
+          env:
+            - name: SYNC_WEB_PASSWORD_HASH
+              valueFrom:
+                secretKeyRef:
+                  name: team-sync-admin
+                  key: web.hash
           envFrom:
             - configMapRef:
                 name: team-sync

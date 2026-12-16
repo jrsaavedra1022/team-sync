@@ -5,4 +5,4 @@ resources:
 images:
   - name: team-sync
     newName: team-sync
-    newTag: 0.3.0
+    newTag: 0.4.0

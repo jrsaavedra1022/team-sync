@@ -2,10 +2,12 @@
 
 ## Docker
 
-Compila desde la raíz con `docker build -t team-sync:0.3.0 .`. Usa Java 21 y el wrapper de Gradle. El contenedor se ejecuta con UID 10001.
+Compila desde la raíz con `docker build -t team-sync:0.4.0 .`. Usa Java 21 y el wrapper de Gradle. El contenedor se ejecuta con UID 10001.
 
 ```sh
-docker run -d --name team-sync -p 127.0.0.1:8787:8787 -v team-sync-registry:/data team-sync:0.3.0
+export SYNC_WEB_USER=teamSync
+export SYNC_WEB_PASSWORD_HASH="$(python3 deploy/web-hash.py)"
+docker run -d --name team-sync --restart unless-stopped -e SYNC_WEB_USER -e SYNC_WEB_PASSWORD_HASH -p 127.0.0.1:8787:8787 -v team-sync-registry:/data team-sync:0.4.0
 docker exec team-sync java -jar /app/server.jar invite Proyecto
 docker exec team-sync java -jar /app/server.jar list
 docker exec team-sync java -jar /app/server.jar approve HUELLA
@@ -21,7 +23,12 @@ Carga la imagen en tu clúster de desarrollo o cambia newName en deploy/k8s/kust
 
 ```sh
 kubectl config current-context
-openssl rand -hex 16 | kubectl create secret generic team-sync-admin --from-file=admin.key=/dev/stdin
+umask 077
+dir=$(mktemp -d)
+openssl rand -hex 16 > "$dir/admin.key"
+python3 deploy/web-hash.py > "$dir/web.hash" && kubectl create secret generic team-sync-admin --from-file="$dir/admin.key" --from-file="$dir/web.hash"
+rm -f "$dir/admin.key" "$dir/web.hash"
+rmdir "$dir"
 kubectl kustomize deploy/k8s
 kubectl apply -k deploy/k8s
 kubectl rollout status deployment/team-sync
@@ -35,4 +42,10 @@ El último comando permite probar desde ese ordenador en http://127.0.0.1:8787. 
 
 ## Acceso desde otras redes
 
-Usa un proxy o Ingress HTTPS con certificado válido para Java y soporte de Upgrade a WSS. Reenvía /v1/join, /v1/me, /v1/me/status y /v2/link sin modificar rutas. Reserva /v1/devices y /v1/invites para administración interna. Limita el tamaño de las solicitudes REST, las conexiones y la frecuencia de llamadas. Desactiva la grabación de cuerpos, cabeceras de autorización, búferes a disco y cachés. Permite tramas de 320 KiB y tiempos de inactividad superiores al ping de 20 segundos. Restringe la red interna entre el proxy y el pod. El Service es ClusterIP y no crea un dominio ni certificados. No deshabilites la validación de TLS.
+Usa un proxy o Ingress HTTPS con certificado válido para Java y soporte de Upgrade a WSS. Reenvía /v1/join, /v1/me, /v1/me/status y /v2/link sin modificar rutas. El panel requiere /, /admin.css, /admin.js, /v1/session, /v1/devices y /v1/invites. Limita las rutas administrativas a redes de confianza cuando sea posible. Limita el tamaño de las solicitudes REST, las conexiones y la frecuencia de llamadas. Desactiva la grabación de cuerpos, cabeceras de autorización, búferes a disco y cachés. Permite tramas de 320 KiB y tiempos de inactividad superiores al ping de 20 segundos. Restringe la red interna entre el proxy y el pod. El Service es ClusterIP y no crea un dominio ni certificados. No deshabilites la validación de TLS.
+
+## Panel e Istio
+
+Usa un dominio exclusivo. Ajusta hosts y gateways en [el ejemplo de VirtualService](../deploy/istio/virtual-service.yaml). El Gateway termina TLS con un certificado válido y el Service recibe HTTP. Aplica el ejemplo solo si dispones de Istio y de un Gateway HTTPS propio. La ruta WebSocket usa un tiempo de espera ilimitado.
+
+El usuario se configura en el ConfigMap y el verificador PBKDF2-SHA256 de 600 000 iteraciones en el Secret. Sin las dos variables se desactiva el acceso web y la CLI sigue disponible. Si ya tienes un Secret con admin.key, conserva ese valor y añade únicamente web.hash. Reinicia el Deployment al rotar. Nunca publiques un Secret real en Git. El inicio de sesión devuelve una credencial de 30 minutos por pestaña. Se admiten hasta 32 sesiones y ocho fallos de acceso por minuto por servidor. Cierra sesión para invalidar el acceso de la pestaña.

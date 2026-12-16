@@ -1,5 +1,10 @@
 # Cambios
 
+## 0.4.0 · 2026-12-16
+
+- Administración web de equipos, invitaciones y sesiones con caducidad.
+- ConfigMap, Secret y ejemplo de VirtualService. Compatible con el cliente 0.3.0.
+
 ## 0.3.0 · 2026-12-16
 
 - Panel web local, alta de equipos y limpieza configurable del perfil. El arranque sin argumentos abre el servicio local. Para procesos sin interfaz utiliza run.

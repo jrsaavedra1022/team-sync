@@ -20,6 +20,18 @@ Con JDK 21 desde la raíz, ejecuta `./gradlew build` en macOS o Linux y `.\gradl
 
 Para una demo local ejecuta `bash demo-mac.command --check`. Genera dos perfiles privados y comprueba archivos de texto en ambos sentidos. Omite `--check` para mantener la demo hasta pulsar Intro. Usa datos ficticios. Los directorios de la demo quedan en el área temporal del sistema.
 
+## Administración desde el navegador
+
+Con el servidor detenido configura el usuario y el verificador. Desde la raíz en macOS o Linux ejecuta lo siguiente.
+
+```sh
+export SYNC_WEB_USER=teamSync
+export SYNC_WEB_PASSWORD_HASH="$(python3 deploy/web-hash.py)"
+java -jar server/build/libs/sync-server.jar
+```
+
+Abre http://127.0.0.1:8787 en el mismo equipo o usa el dominio HTTPS del despliegue. Crea una invitación por cliente, compara la huella y pulsa **Aprobar**. El panel muestra contadores agregados y permite retirar equipos. El servidor mantiene la CLI independiente. Consulta la [configuración de Docker, Kubernetes e Istio](docs/despliegue.md).
+
 ## Conectar equipos
 
 Los comandos siguientes se ejecutan desde la carpeta del JAR correspondiente.
@@ -58,6 +70,7 @@ Las operaciones de administración requieren la clave de administrador como Bear
 
 | Método | Ruta | Uso |
 | --- | --- | --- |
+| POST, DELETE | /v1/session | Iniciar o cerrar la sesión web |
 | POST | /v1/invites?group=Proyecto | Crear invitación |
 | GET | /v1/devices | Listar equipos, permisos y contadores |
 | POST | /v1/devices/{id}/approve | Autorizar |

@@ -1,0 +1,27 @@
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: team-sync
+spec:
+  hosts:
+    - sync.example.org
+  gateways:
+    - istio-system/https-gateway
+  http:
+    - name: websocket
+      match:
+        - uri:
+            exact: /v2/link
+      timeout: 0s
+      route:
+        - destination:
+            host: team-sync
+            port:
+              number: 8787
+    - name: panel-and-rest
+      timeout: 15s
+      route:
+        - destination:
+            host: team-sync
+            port:
+              number: 8787

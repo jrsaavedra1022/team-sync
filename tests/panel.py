@@ -1,4 +1,5 @@
 """Exercise the local dashboard through its HTTP contract in an isolated profile."""
+import hashlib
 import json
 import os
 import re
@@ -16,7 +17,10 @@ with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     secret = root / "admin.key"
     secret.write_text(os.urandom(16).hex())
-    env = dict(os.environ, SYNC_ADMIN_FILE=str(secret),
+    password = os.urandom(16).hex()
+    salt = os.urandom(16)
+    verifier = salt.hex() + ":" + hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 600000).hex()
+    env = dict(os.environ, SYNC_WEB_USER="operator", SYNC_WEB_PASSWORD_HASH=verifier, SYNC_ADMIN_FILE=str(secret),
                SYNC_SERVER_HOME=str(root / "server"), SYNC_CLIENT_HOME=str(root / "client"))
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -62,6 +66,27 @@ with tempfile.TemporaryDirectory() as tmp:
         assert "token" not in str(state) and "secret" not in str(state)
         assert not (root / "server/admin.key").exists()
         assert call(url + "/v1/devices", secret.read_text())[0]["id"] == state["device"]["id"]
+        for asset in ["/", "/admin.css", "/admin.js"]:
+            with http.urlopen(url + asset) as res:
+                assert res.status == 200 and res.headers["Cache-Control"] == "no-store"
+        try:
+            call(url + "/v1/session", "", dict(username="operator", password="incorrect"))
+            raise AssertionError("Login should have failed")
+        except HTTPError as e:
+            assert e.code == 401
+        session = call(url + "/v1/session", "", dict(username="operator", password=password))["token"]
+        assert session != secret.read_text()
+        assert call(url + "/v1/devices", session)[0]["name"] == "Lab"
+        assert call(url + "/v1/invites?group=Test", session, {})["code"]
+        logout = http.Request(url + "/v1/session", method="DELETE",
+                              headers={"Authorization": "Bearer " + session})
+        assert http.urlopen(logout).status == 200
+        try:
+            call(url + "/v1/devices", session)
+            raise AssertionError("Closed session accepted")
+        except HTTPError as e:
+            assert e.code == 401
+        print("OK web admin, login, invitations and logout")
         print("OK dashboard, origin, local key, policy, enrollment and external admin secret")
     finally:
         for p in [client, relay]:

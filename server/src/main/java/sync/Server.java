@@ -107,7 +107,10 @@ public class Server implements WebSocketConfigurer {
           dir, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
   }
 
-  public Server() throws Exception {
+  private final WebAdmin web;
+
+  public Server(WebAdmin web) throws Exception {
+    this.web = web;
     Files.createDirectories(HOME);
     restrict(HOME);
     lock =
@@ -132,9 +135,11 @@ public class Server implements WebSocketConfigurer {
   }
 
   void isAdmin(String h) {
+    String token = auth(h);
     check(
         MessageDigest.isEqual(
-            admin.getBytes(StandardCharsets.UTF_8), auth(h).getBytes(StandardCharsets.UTF_8)),
+                admin.getBytes(StandardCharsets.UTF_8), token.getBytes(StandardCharsets.UTF_8))
+            || web.valid(token),
         HttpStatus.UNAUTHORIZED);
   }
 
