@@ -14,6 +14,8 @@ import urllib.error as err
 import urllib.request as u
 from pathlib import Path
 
+from lab_env import lab_env
+
 base = Path(__file__).resolve().parents[1]
 server = base / "server/build/libs/sync-server.jar"
 client = base / "client/build/libs/sync-client.jar"
@@ -101,7 +103,7 @@ with tempfile.TemporaryDirectory() as folder:
                     SERVER_SSL_ENABLED="true",
                 )
         return dict(
-            {k: v for k, v in os.environ.items() if k != "SYNC_MAX_FILE_MIB"},
+            lab_env(),
             **opts,
             SYNC_SERVER_HOME=str(root / "server"),
             SYNC_CLIENT_HOME=str(root / i),

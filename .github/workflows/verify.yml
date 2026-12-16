@@ -18,8 +18,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Verify client-only instructions
+        run: |
+          ./gradlew :client:bootJar
+          java -jar client/build/libs/sync-client.jar help
+          test ! -e server/build/libs/sync-server.jar
       - name: Compile, test and package
         run: ./gradlew build
+      - name: Local demo with isolated profiles
+        env:
+          SYNC_ADMIN_FILE: /nonexistent/example.key
+          SYNC_WEB_USER: example
+        run: bash demo-mac.command --check
       - name: Local dashboard
         run: python3 tests/panel.py
       - name: TLS and synchronization

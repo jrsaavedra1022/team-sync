@@ -9,6 +9,8 @@ import tempfile
 import time
 import urllib.request as http
 from pathlib import Path
+
+from lab_env import lab_env
 from urllib.error import HTTPError
 
 base = Path(__file__).resolve().parents[1]
@@ -20,8 +22,14 @@ with tempfile.TemporaryDirectory() as tmp:
     password = os.urandom(16).hex()
     salt = os.urandom(16)
     verifier = salt.hex() + ":" + hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 600000).hex()
-    env = dict(os.environ, SYNC_WEB_USER="operator", SYNC_WEB_PASSWORD_HASH=verifier, SYNC_ADMIN_FILE=str(secret),
-               SYNC_SERVER_HOME=str(root / "server"), SYNC_CLIENT_HOME=str(root / "client"))
+    env = dict(
+        lab_env(),
+        SYNC_WEB_USER="operator",
+        SYNC_WEB_PASSWORD_HASH=verifier,
+        SYNC_ADMIN_FILE=str(secret),
+        SYNC_SERVER_HOME=str(root / "server"),
+        SYNC_CLIENT_HOME=str(root / "client"),
+    )
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         url = "http://127.0.0.1:" + str(sock.getsockname()[1])

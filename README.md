@@ -9,40 +9,82 @@ Carpeta e índice locales      Registro de equipos       Carpeta e índice local
 
 Pensado para grupos pequeños de confianza. El administrador controla las altas. Cada miembro aprobado puede modificar toda la carpeta. Los borrados se propagan. Mantén respaldos y empieza con una carpeta vacía de prueba.
 
-## Compilar y probar
+## Empezar
 
-Con JDK 21 desde la raíz, ejecuta `./gradlew build` en macOS o Linux y `.\gradlew.bat build` en Windows. La primera compilación descarga Gradle y las dependencias. Solo hace falta Java 21 para ejecutar los JAR.
-
-| Aplicación | Resultado |
+| Si quieres… | Sigue estos pasos |
 | --- | --- |
-| Servidor | server/build/libs/sync-server.jar |
-| Cliente | client/build/libs/sync-client.jar |
+| Unirte a un grupo existente | [Compila solo el cliente y registra tu equipo](docs/cliente.md). |
+| Probar en una máquina | Compila ambos módulos y ejecuta la demo local de esta página. |
+| Administrar equipos | [Inicia el servidor](#administración-desde-el-navegador) y crea una invitación para cada equipo. |
+| Desplegar un servidor | [Docker, Kubernetes e Istio](docs/despliegue.md). |
 
-Para una demo local ejecuta `bash demo-mac.command --check`. Genera dos perfiles privados y comprueba archivos de texto en ambos sentidos. Omite `--check` para mantener la demo hasta pulsar Intro. Usa datos ficticios. Los directorios de la demo quedan en el área temporal del sistema.
+### Descargar y compilar
+
+Necesitas Git y un JDK 21. El repositorio incluye el wrapper de Gradle. La primera compilación requiere Internet. Clona el repositorio en un directorio distinto de la carpeta que vas a sincronizar.
+
+```sh
+git clone https://github.com/jrsaavedra1022/team-sync.git
+cd team-sync
+java -version
+javac -version
+```
+
+Ambos comandos deben mostrar la versión 21. Desde la raíz elige una tarea.
+
+| Objetivo | macOS y Linux | PowerShell en Windows |
+| --- | --- | --- |
+| Solo cliente | `./gradlew :client:bootJar` | `.\gradlew.bat :client:bootJar` |
+| Solo servidor | `./gradlew :server:bootJar` | `.\gradlew.bat :server:bootJar` |
+| Compilar y ejecutar pruebas unitarias | `./gradlew build` | `.\gradlew.bat build` |
+
+El cliente queda en `client/build/libs/sync-client.jar` y el servidor en `server/build/libs/sync-server.jar`. Cada JAR se ejecuta con Java 21. Si ya recibiste el JAR del cliente de una fuente de confianza, puedes pasar directamente al [registro](docs/cliente.md#registro).
+
+### Demo local
+
+Después de compilar ambos módulos, ejecuta `bash demo-mac.command --check` en macOS o Linux. Usa el puerto local 18787 y dos perfiles temporales. Al finalizar deben aparecer `A -> B verificado` y `B -> A verificado`. Omite `--check` para mantener la demo activa hasta pulsar Intro. Los datos de prueba quedan en el directorio temporal que muestra la consola.
 
 ## Administración desde el navegador
 
-Con el servidor detenido configura el usuario y el verificador. Desde la raíz en macOS o Linux ejecuta lo siguiente.
+Para crear un servidor nuevo, compila el módulo del servidor y configura el usuario y la contraseña. Estos ejemplos requieren Python 3 para generar el verificador. Elige un nombre de administrador propio.
+
+**macOS y Linux**
 
 ```sh
-export SYNC_WEB_USER=teamSync
-export SYNC_WEB_PASSWORD_HASH="$(python3 deploy/web-hash.py)"
+export SYNC_WEB_USER=operador
+export SYNC_WEB_PASSWORD_HASH
+SYNC_WEB_PASSWORD_HASH="$(python3 deploy/web-hash.py)" && \
+  java -jar server/build/libs/sync-server.jar
+```
+
+**PowerShell en Windows**
+
+```powershell
+$env:SYNC_WEB_USER = "operador"
+$verificador = py -3 deploy/web-hash.py
+if ($LASTEXITCODE -ne 0) { throw "No se generó el verificador" }
+$env:SYNC_WEB_PASSWORD_HASH = $verificador
 java -jar server/build/libs/sync-server.jar
 ```
 
-Abre http://127.0.0.1:8787 en el mismo equipo o usa el dominio HTTPS del despliegue. Crea una invitación por cliente, compara la huella y pulsa **Aprobar**. El panel muestra contadores agregados y permite retirar equipos. El servidor mantiene la CLI independiente. Consulta la [configuración de Docker, Kubernetes e Istio](docs/despliegue.md).
+Abre [el panel local del servidor](http://127.0.0.1:8787) en esa máquina. Las variables de estos ejemplos duran lo que dura la terminal. Para un servicio persistente, consulta [despliegue](docs/despliegue.md). Entre equipos usa un dominio HTTPS de confianza con soporte para WebSocket seguro.
 
-## Conectar equipos
+1. En **Invitar equipo**, escribe un grupo y pulsa **Crear invitación**. Envía el código en privado. Caduca en diez minutos y sirve para un solo registro.
+2. Cada participante sigue la [guía del cliente](docs/cliente.md). Para compartir con más personas genera otro código con el mismo nombre de grupo.
+3. Comprueba el nombre, el grupo y los 64 caracteres de la huella por otro canal antes de pulsar **Aprobar**. La sincronización se inicia al aprobar.
+4. Usa **Retirar** para cortar el acceso de un equipo. Las copias locales permanecen en ese equipo.
 
-Los comandos siguientes se ejecutan desde la carpeta del JAR correspondiente.
+El servidor admite un usuario de administración web para todos los grupos. Los participantes usan identidades por dispositivo. Todos los equipos de un grupo pueden escribir y borrar. Para separar carpetas o participantes, crea grupos distintos y usa un perfil de cliente por carpeta.
 
-1. En el servidor ejecuta `java -jar sync-server.jar`. Escucha en 127.0.0.1:8787 por defecto. En otra terminal con el mismo perfil ejecuta `java -jar sync-server.jar invite Proyecto`. Envía el código en privado. Cada equipo necesita su propio código de un uso, válido durante diez minutos. Repite el nombre de grupo para compartir.
-2. En cada equipo ejecuta `java -jar sync-client.jar`. Abre el enlace privado que aparece en la terminal. Es local, cambia en cada arranque y permite modificar el perfil. No lo compartas. Introduce la dirección del relé, un nombre único, la ruta absoluta de una carpeta dedicada y el código. Confirma que deseas compartir sus archivos. Usa una ruta como `C:\Compartido` o `/Users/ana/Compartido`.
-3. El administrador ejecuta `java -jar sync-server.jar list`, compara por otro canal la huella completa, el nombre y el grupo, y ejecuta `java -jar sync-server.jar approve HUELLA`. El cliente comienza a sincronizar automáticamente.
-4. Guarda un archivo en A, comprueba que aparece en B y edítalo en B. El panel indica conexiones, transferencias y conflictos. Cerrar la pestaña deja el agente activo. Ctrl+C detiene el proceso. Al reiniciar, el mismo perfil reutiliza el registro.
-5. Para retirar el acceso ejecuta `java -jar sync-server.jar revoke HUELLA`. Las copias ya recibidas permanecen en el equipo.
+### Administración por terminal
 
-Para una prueba en **un solo ordenador** usa http://127.0.0.1:8787 y un SYNC_CLIENT_HOME distinto por proceso. Para equipos diferentes configura primero un dominio HTTPS de confianza y WebSocket seguro. Consulta [Docker y Kubernetes](docs/despliegue.md). No publiques directamente el puerto HTTP.
+Puedes iniciar el servidor sin variables web y administrarlo con la CLI. Desde otra terminal de la misma máquina y con el mismo perfil del servidor, elige el comando que corresponda. Sustituye `HUELLA` por el identificador completo verificado.
+
+```sh
+java -jar server/build/libs/sync-server.jar invite Proyecto
+java -jar server/build/libs/sync-server.jar list
+java -jar server/build/libs/sync-server.jar approve HUELLA
+java -jar server/build/libs/sync-server.jar revoke HUELLA
+```
 
 ## Configuración y operación
 
@@ -54,8 +96,16 @@ Para una prueba en **un solo ordenador** usa http://127.0.0.1:8787 y un SYNC_CLI
 | SYNC_PARTIAL_HOURS | 72 | Conservación de descargas inactivas |
 | SYNC_CACHE_HOURS | 24 | Antigüedad mínima para retirar objetos sin referencias |
 | SYNC_CLEANUP_MINUTES | 60 | Intervalo de limpieza, de 1 a 1440 |
+| SYNC_WEB_USER | Sin definir | Nombre de la cuenta de administración web |
+| SYNC_WEB_PASSWORD_HASH | Sin definir | Verificador generado con `deploy/web-hash.py` |
+| SERVER_ADDRESS | 127.0.0.1 | Dirección de escucha del servidor fuera de Docker |
+| SERVER_PORT | 8787 | Puerto HTTP del servidor |
 | SYNC_SERVER_HOME | ~/.sync-server | Identidades, permisos, invitaciones y bloqueo |
-| SYNC_ADMIN_FILE | SYNC_SERVER_HOME/admin.key | Archivo privado de administración |
+| SYNC_ADMIN_FILE | SYNC_WEB_USER | Sin definir | Nombre de la cuenta de administración web |
+| SYNC_WEB_PASSWORD_HASH | Sin definir | Verificador generado con `deploy/web-hash.py` |
+| SERVER_ADDRESS | 127.0.0.1 | Dirección de escucha del servidor fuera de Docker |
+| SERVER_PORT | 8787 | Puerto HTTP del servidor |
+| SYNC_SERVER_HOME/admin.key | Archivo privado de administración |
 | SYNC_ADMIN_URL | http://127.0.0.1:8787 | Dirección para la CLI administrativa |
 
 El panel permite guardar los tres valores de limpieza en caliente. Una vez guardados, retention.json tiene prioridad sobre las variables. El valor 0 en horas desactiva la categoría. Más detalles en [Límites y recuperación](docs/limites.md).
@@ -66,7 +116,7 @@ El cliente excluye nombres que empiezan por punto, node_modules y extensiones pe
 
 ## API del servidor
 
-Las operaciones de administración requieren la clave de administrador como Bearer. El cliente se registra con la invitación y después usa su propio Bearer.
+El panel obtiene una sesión de 30 minutos con el usuario y la contraseña. La administración de equipos e invitaciones admite como Bearer el token de sesión o la clave de la CLI. Cada cliente canjea una invitación y usa su propio Bearer para consultar el grupo y abrir el WebSocket.
 
 | Método | Ruta | Uso |
 | --- | --- | --- |

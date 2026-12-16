@@ -1,5 +1,11 @@
 # Cambios
 
+## Próxima versión
+
+- Guía para compilar solo el cliente y conectar varios perfiles a un servidor existente.
+- El formulario de invitación requiere elegir un grupo explícitamente.
+- La demo y las pruebas aíslan las variables de configuración de la instalación local.
+
 ## 0.4.0 · 2026-12-16
 
 - Administración web de equipos, invitaciones y sesiones con caducidad.

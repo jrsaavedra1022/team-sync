@@ -20,6 +20,12 @@ git diff --check
 
 En Windows ejecuta `.\gradlew.bat build` y establece las variables en PowerShell antes de ejecutar Python. La prueba grande genera datos aleatorios, detiene por la fuerza únicamente el servidor hijo del laboratorio, lo reinicia y compara el desplazamiento y la huella final. Nunca apunta a un servidor compartido. Ejecuta sin optimizaciones de Python para conservar las aserciones.
 
+## Documentación y privacidad
+
+- Documenta los cambios de configuración en el README y en la guía del componente. Comprueba comandos, requisitos, rutas relativas y valores predeterminados desde un clon limpio.
+- Usa dominios de ejemplo, nombres ficticios y perfiles temporales. Mantén las guías de un entorno concreto fuera del repositorio. Nunca adjuntes archivos sincronizados, verificadores de contraseña, códigos ni capturas con datos reales.
+- Antes de publicar, revisa `git diff --cached --check` y `git diff --cached`. Revisa también los archivos nuevos con `git status --short`.
+
 ## Invariantes
 
 - El relé no persiste mensajes, archivos, manifiestos ni rutas. No registrar códigos, credenciales ni cuerpos.

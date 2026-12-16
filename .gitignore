@@ -28,3 +28,9 @@ __pycache__/
 **/build/
 !gradle/wrapper/gradle-wrapper.jar
 retention.json
+
+# Local deployments and private guides
+*.env
+*.hash
+*.hosts
+*.pdf

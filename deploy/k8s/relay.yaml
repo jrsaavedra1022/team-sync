@@ -7,7 +7,7 @@ data:
   SERVER_PORT: "8787"
   SYNC_SERVER_HOME: /data/state
   SYNC_ADMIN_FILE: /run/team-sync/admin.key
-  SYNC_WEB_USER: "teamSync"
+  SYNC_WEB_USER: "operador"
   JAVA_TOOL_OPTIONS: "-Xms32m -Xmx192m -XX:+UseSerialGC"
 ---
 apiVersion: v1

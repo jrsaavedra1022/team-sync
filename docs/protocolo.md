@@ -1,4 +1,4 @@
-# Transferencia y recuperación de Team Sync 0.3
+# Transferencia y recuperación de Team Sync · protocolo v2
 
 La API REST mantiene grupos y autentica dispositivos. Tras el alta, cada cliente abre una conexión saliente a `/v2/link`. Una conexión WebSocket transporta las tramas ya cifradas por los clientes. El relé verifica la membresía y sustituye el ID de destino por el de origen al reenviar. Si el receptor no está, el emisor volverá a anunciar sus versiones al reconectar. No hay cola de entrega fuera de línea.
 
@@ -14,6 +14,12 @@ La API REST mantiene grupos y autentica dispositivos. Tras el alta, cada cliente
 
 El límite de trama es 320 KiB, incluyendo metadatos y cifrado. El primer bloque permite conocer el tamaño total. El receptor admite hasta cuatro solicitudes adelantadas por objeto y dos objetos activos. El flujo depende del orden de WebSocket. Se descartan respuestas fuera de posición o sin solicitud vigente. El contenido se lee por bloques desde una instantánea local inmutable. Los clientes negocian la versión completa por SHA-256, no un parche entre archivos diferentes.
 
+## Ediciones simultáneas
+
+Cada ruta conserva un vector de contadores por autor. Una versión que incorpora los cambios anteriores los sustituye. Si dos equipos editan sin haber recibido el cambio del otro, el cliente conserva las versiones concurrentes. Entre contenidos distintos usa como principal la fecha de modificación más reciente. Ante un empate ordena por identificador de autor y después por SHA-256. Un borrado simultáneo a una edición conserva el archivo y marca un conflicto. Un borrado que ya incorpora la edición la sustituye.
+
+El cliente guarda las alternativas en el directorio privado `conflicts`. Consulta [cómo revisar y resolver conflictos](cliente.md#conflictos) antes de elegir una copia.
+
 ## Estado duradero
 
 1. El cliente valida el tamaño, el desplazamiento, el cifrado autenticado y la huella del bloque. Mantiene los datos en `partial/<sha256>.part` y las huellas de los bloques completos en `partial/<sha256>.sha256`. El archivo compartido visible sigue intacto.
@@ -24,4 +30,4 @@ El límite de trama es 320 KiB, incluyendo metadatos y cifrado. El primer bloque
 
 ## Compatibilidad
 
-Las versiones 0.2 y 0.3 comparten protocolo y perfil. Las versiones 0.1 y 0.2 no intercambian tramas entre sí. Detén los clientes, respalda por separado las carpetas de datos y los perfiles privados y actualiza servidor y clientes como un conjunto. El piloto conserva los nombres de los archivos de configuración. Verifica el alta y los permisos con datos de laboratorio antes de migrar. Para volver a 0.1 restaura juntos sus perfiles y JAR y reconcilia manualmente los archivos mayores de 1 MiB.
+Las versiones 0.2, 0.3 y 0.4 usan el protocolo v2. La 0.4 añade el panel del servidor y permite conectar clientes 0.3. Las versiones 0.1 y 0.2 no intercambian tramas entre sí. Detén los clientes, respalda por separado las carpetas de datos y los perfiles privados y actualiza servidor y clientes como un conjunto. El piloto conserva los nombres de los archivos de configuración. Verifica el alta y los permisos con datos de laboratorio antes de migrar. Para volver a 0.1 restaura juntos sus perfiles y JAR y reconcilia manualmente los archivos mayores de 1 MiB.

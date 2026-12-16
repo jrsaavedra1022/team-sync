@@ -5,6 +5,8 @@ cd "$(dirname "$0")"
 S=sync-server.jar
 C=sync-client.jar
 if [ ! -f "$S" ]; then S=server/build/libs/sync-server.jar; C=client/build/libs/sync-client.jar; fi
+# Avoid reusing an operator's key, web credentials, TLS settings or profile.
+for key in "${!SYNC_@}" "${!SERVER_@}"; do unset "$key"; done
 umask 077
 lab=$(mktemp -d "${TMPDIR:-/tmp}/sync-java.XXXXXX")
 echo "Laboratorio de prueba local: $lab"
