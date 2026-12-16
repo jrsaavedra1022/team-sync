@@ -9,6 +9,12 @@ import java.io.IOException;
 import java.net.ConnectException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.security.cert.CertPathBuilderException;
+import java.security.cert.CertificateException;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Locale;
+import javax.net.ssl.SSLException;
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 
@@ -48,19 +54,20 @@ final class Popup extends JPanel {
   private final Host host;
   private Profile profile;
   private String view;
+  private int baseHeight;
 
   // Ajustes
   private final JTextField editServer = field(new JTextField());
   private final JTextField editName = field(new JTextField());
   private final JTextField currentFolder = field(new JTextField());
   private final JTextField currentUser = field(new JTextField());
-  private final JLabel notice = label(" ", 12, ERROR);
+  private final Message notice = new Message();
   private final JTextField maxSize = field(new JTextField(5));
   private final JTextField checkEvery = field(new JTextField(5));
   private final JTextField partialHours = field(new JTextField(5));
   private final JTextField cacheHours = field(new JTextField(5));
   private final JTextField cleanMinutes = field(new JTextField(5));
-  private final JLabel advancedNotice = label(" ", 12, ERROR);
+  private final Message advancedNotice = new Message();
   private final JButton gear = link("", this::toggleSettings);
   private final JButton sync = button("Sync now");
   private final JLabel result = label(" ", 12, MUTED);
@@ -82,7 +89,15 @@ final class Popup extends JPanel {
   private final JLabel userLabel = label("Username", 12, MUTED);
   private final JLabel passwordLabel = label("Password", 12, MUTED);
   private final JButton enter = button("Sign in");
-  private final JLabel error = label(" ", 12, ERROR);
+  private final Message error = new Message();
+
+  // Selector de carpetas
+  private final JTextField location = field(new JTextField());
+  private final JTextField newName = field(new JTextField());
+  private final JList<Path> folders = new JList<>();
+  private final JButton select = button("Select this folder");
+  private final Message folderNotice = new Message();
+  private Path browsing;
 
   // Conexión
   final Switch toggle = new Switch();
@@ -108,6 +123,7 @@ final class Popup extends JPanel {
     body.add(settingsView(), "settings");
     body.add(confirmView(), "confirm");
     body.add(advancedView(), "advanced");
+    body.add(folderView(), "folder");
     add(body, BorderLayout.CENTER);
 
     footer.setBackground(FOOTER);
@@ -126,20 +142,37 @@ final class Popup extends JPanel {
     showView(current == null ? "login" : "main");
   }
 
+  /** Ajusta el alto de la ventana a la vista y a su mensaje de error, si lo hay. */
+  private void fit() {
+    Message shown =
+        switch (view) {
+          case "login" -> error;
+          case "settings" -> notice;
+          case "advanced" -> advancedNotice;
+          case "folder" -> folderNotice;
+          default -> null;
+        };
+    int extra = shown == null ? 0 : shown.height();
+    setPreferredSize(new Dimension(340, baseHeight + extra));
+    revalidate();
+    host.resized();
+  }
+
   private void showView(String next) {
     view = next;
     cards.show(body, next);
-    footer.setVisible(!next.equals("login"));
+    footer.setVisible(!next.equals("login") && !next.equals("folder"));
     // Cada vista ocupa solo lo que necesita.
     int height =
         switch (next) {
           case "login" -> 510;
+          case "folder" -> 560;
           case "settings" -> 470;
           case "advanced" -> 390;
           default -> 370;
         };
-    setPreferredSize(new Dimension(340, height));
-    host.resized();
+    baseHeight = height;
+    fit();
   }
 
   boolean showingMain() {
@@ -157,7 +190,7 @@ final class Popup extends JPanel {
     currentFolder.setText(profile.root());
     currentFolder.setCaretPosition(0);
     currentUser.setText(account());
-    notice.setText(" ");
+    notice.setText("");
     showView("settings");
   }
 
@@ -169,7 +202,7 @@ final class Popup extends JPanel {
     partialHours.setText(String.valueOf(policy.partialHours()));
     cacheHours.setText(String.valueOf(policy.cacheHours()));
     cleanMinutes.setText(String.valueOf(policy.intervalMinutes()));
-    advancedNotice.setText(" ");
+    advancedNotice.setText("");
     showView("advanced");
   }
 
@@ -200,7 +233,7 @@ final class Popup extends JPanel {
     var store = button("Save");
     store.addActionListener(e -> storeAdvanced());
     add(form, store);
-    add(form, advancedNotice);
+    form.add(advancedNotice);
     return form;
   }
 
@@ -227,8 +260,7 @@ final class Popup extends JPanel {
       advancedNotice.setText("Use whole numbers only.");
       return;
     } catch (IllegalArgumentException e) {
-      advancedNotice.setText(
-          "<html><div style='text-align:center;width:200px'>" + e.getMessage() + "</div></html>");
+      advancedNotice.setText(e.getMessage());
       return;
     }
     boolean restart = !settings.equals(Client.Settings.current());
@@ -298,7 +330,7 @@ final class Popup extends JPanel {
     other.setBackground(FOOTER);
     other.addActionListener(e -> showView("confirm"));
     add(form, other);
-    add(form, notice);
+    form.add(notice);
     return form;
   }
 
@@ -443,7 +475,7 @@ final class Popup extends JPanel {
     add(form, consent);
     form.add(Box.createVerticalStrut(8));
     add(form, enter);
-    add(form, error);
+    form.add(error);
     enter.addActionListener(e -> join());
     password.addActionListener(e -> enter.doClick());
     return form;
@@ -472,25 +504,162 @@ final class Popup extends JPanel {
     return view;
   }
 
+  /** Abre el selector de carpetas dentro de la ventana, a partir de la ruta escrita. */
   private void chooseFolder() {
-    var chooser = nativeChooser();
-    chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
-    if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION)
-      folder.setText(chooser.getSelectedFile().getAbsolutePath());
+    Path start = Path.of(System.getProperty("user.home"));
+    try {
+      var typed = Path.of(folder.getText().trim()).toAbsolutePath();
+      while (typed != null && !Files.isDirectory(typed)) typed = typed.getParent();
+      if (typed != null) start = typed;
+    } catch (InvalidPathException e) {
+      // Ruta a medio escribir: se empieza en la carpeta personal.
+    }
+    browse(start);
+    showView("folder");
   }
 
-  /** El selector de carpetas con el aspecto del sistema, sin cambiar el resto de la ventana. */
-  private static JFileChooser nativeChooser() {
-    var previous = UIManager.getLookAndFeel();
-    try {
-      UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
-      try {
-        return new JFileChooser(System.getProperty("user.home"));
-      } finally {
-        UIManager.setLookAndFeel(previous);
+  /** Lista las subcarpetas de {@code dir}; con null, las unidades del equipo. */
+  void browse(Path dir) {
+    var found = new ArrayList<Path>();
+    String problem = "";
+    if (dir == null) FileSystems.getDefault().getRootDirectories().forEach(found::add);
+    else
+      try (var list = Files.newDirectoryStream(dir, Files::isDirectory)) {
+        for (var item : list)
+          if (!item.getFileName().toString().startsWith(".") && !hidden(item)) found.add(item);
+      } catch (IOException | DirectoryIteratorException e) {
+        problem = "This folder cannot be opened.";
       }
-    } catch (ReflectiveOperationException | UnsupportedLookAndFeelException e) {
-      return new JFileChooser(System.getProperty("user.home"));
+    found.sort(Comparator.comparing(x -> x.toString().toLowerCase(Locale.ROOT)));
+    browsing = dir;
+    var model = new DefaultListModel<Path>();
+    found.forEach(model::addElement);
+    folders.setModel(model);
+    location.setText(dir == null ? "This computer" : dir.toString());
+    location.setToolTipText(location.getText());
+    // En rutas largas interesa el final.
+    location.setCaretPosition(location.getText().length());
+    newName.setText("");
+    folderNotice.setText(problem);
+    select.setEnabled(dir != null);
+  }
+
+  private static boolean hidden(Path item) {
+    try {
+      return Files.isHidden(item);
+    } catch (IOException e) {
+      return true;
+    }
+  }
+
+  private JPanel folderView() {
+    var view = column();
+    view.setBorder(new EmptyBorder(0, 28, 10, 28));
+    location.setEditable(false);
+
+    var up = button("Up");
+    up.setBackground(FOOTER);
+    up.addActionListener(
+        e -> {
+          if (browsing != null) browse(browsing.getParent());
+        });
+    var top = new JPanel(new BorderLayout(6, 0));
+    top.setOpaque(false);
+    top.add(location, BorderLayout.CENTER);
+    top.add(up, BorderLayout.EAST);
+    add(view, top);
+
+    folders.setBackground(FIELD);
+    folders.setForeground(TEXT);
+    folders.setSelectionBackground(BLUE);
+    folders.setSelectionForeground(TEXT);
+    folders.setFixedCellHeight(28);
+    folders.setFont(new Font("Segoe UI", Font.PLAIN, 13));
+    folders.setCellRenderer(
+        new DefaultListCellRenderer() {
+          @Override
+          public Component getListCellRendererComponent(
+              JList<?> list, Object value, int index, boolean selected, boolean focus) {
+            var path = (Path) value;
+            var name = path.getFileName() == null ? path : path.getFileName();
+            var cell =
+                (JLabel)
+                    super.getListCellRendererComponent(list, name, index, selected, focus);
+            cell.setIcon(new FolderIcon());
+            cell.setIconTextGap(10);
+            cell.setBorder(new EmptyBorder(0, 10, 0, 10));
+            return cell;
+          }
+        });
+    // Un clic entra en la carpeta, igual que Enter.
+    folders.addMouseListener(
+        new MouseAdapter() {
+          @Override
+          public void mouseClicked(MouseEvent e) {
+            int row = folders.locationToIndex(e.getPoint());
+            if (row >= 0 && folders.getCellBounds(row, row).contains(e.getPoint()))
+              browse(folders.getModel().getElementAt(row));
+          }
+        });
+    folders.addKeyListener(
+        new KeyAdapter() {
+          @Override
+          public void keyPressed(KeyEvent e) {
+            var chosen = folders.getSelectedValue();
+            if (e.getKeyCode() == KeyEvent.VK_ENTER && chosen != null) browse(chosen);
+          }
+        });
+    var scroll = new JScrollPane(folders);
+    scroll.setBorder(BorderFactory.createLineBorder(FOOTER));
+    scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+    scroll.getVerticalScrollBar().setUI(new DarkScrollBar());
+    scroll.getVerticalScrollBar().setPreferredSize(new Dimension(8, 0));
+    scroll.getVerticalScrollBar().setUnitIncrement(14);
+    scroll.setPreferredSize(new Dimension(284, 240));
+    scroll.setAlignmentX(CENTER_ALIGNMENT);
+    view.add(Box.createVerticalStrut(8));
+    view.add(scroll);
+    view.add(Box.createVerticalStrut(10));
+
+    var caption = label("New folder", 12, MUTED);
+    caption.setHorizontalAlignment(SwingConstants.LEFT);
+    add(view, caption);
+    var create = button("Create");
+    create.setBackground(FOOTER);
+    create.addActionListener(e -> createFolder());
+    newName.addActionListener(e -> createFolder());
+    var making = new JPanel(new BorderLayout(6, 0));
+    making.setOpaque(false);
+    making.add(newName, BorderLayout.CENTER);
+    making.add(create, BorderLayout.EAST);
+    add(view, making);
+    view.add(Box.createVerticalStrut(10));
+
+    select.addActionListener(
+        e -> {
+          folder.setText(browsing.toString());
+          showView("login");
+        });
+    add(view, select);
+    view.add(Box.createVerticalStrut(8));
+    var cancel = button("Cancel");
+    cancel.setBackground(FOOTER);
+    cancel.addActionListener(e -> showView("login"));
+    add(view, cancel);
+    view.add(folderNotice);
+    return view;
+  }
+
+  private void createFolder() {
+    String title = newName.getText().trim();
+    if (title.isEmpty() || browsing == null) return;
+    try {
+      var created = browsing.resolve(title);
+      if (!browsing.equals(created.getParent())) throw new InvalidPathException(title, "name");
+      Files.createDirectory(created);
+      browse(created);
+    } catch (IOException | InvalidPathException e) {
+      folderNotice.setText("Could not create that folder.");
     }
   }
 
@@ -508,7 +677,7 @@ final class Popup extends JPanel {
       return;
     }
     enter.setEnabled(false);
-    error.setText(" ");
+    error.setText("");
     new SwingWorker<Profile, Void>() {
       protected Profile doInBackground() throws Exception {
         return enroll(
@@ -530,13 +699,24 @@ final class Popup extends JPanel {
           showView("main");
           host.enrolled(profile);
         } catch (Exception e) {
+          System.err.println("Sign in failed: " + e.getCause());
           fail(reason(e.getCause()));
         }
       }
     }.execute();
   }
 
-  private static String reason(Throwable e) {
+  static String reason(Throwable e) {
+    // Primero toda la cadena: la falta de confianza llega envuelta en una CertificateException.
+    for (var cause = e; cause != null; cause = cause.getCause())
+      if (cause instanceof CertPathBuilderException)
+        return "This computer does not trust the server certificate. Ask the administrator for a"
+            + " valid certificate with its full chain, or install the company root certificate"
+            + " in Windows.";
+    for (var cause = e; cause != null; cause = cause.getCause())
+      if (cause instanceof CertificateException)
+        return "The server certificate does not match this address or has expired.";
+    if (e instanceof SSLException) return "Could not open a secure connection to the server.";
     if (e instanceof ConnectException) return "Could not connect to the server.";
     if ((e instanceof IllegalArgumentException
             || e instanceof IllegalStateException
@@ -546,7 +726,7 @@ final class Popup extends JPanel {
   }
 
   private void fail(String message) {
-    error.setText("<html><div style='text-align:center;width:200px'>" + message + "</div></html>");
+    error.setText(message);
   }
 
   private static JPanel column() {
@@ -615,6 +795,97 @@ final class Popup extends JPanel {
     b.setBorder(new EmptyBorder(2, 4, 2, 4));
     b.addActionListener(e -> action.run());
     return b;
+  }
+
+  /** Texto de error en varias líneas, completo y seleccionable para poder copiarlo. */
+  private final class Message extends JTextArea {
+    private static final int WIDTH = 284;
+
+    Message() {
+      setEditable(false);
+      setOpaque(false);
+      setLineWrap(true);
+      setWrapStyleWord(true);
+      setForeground(Popup.ERROR);
+      setFont(new Font("Segoe UI", Font.PLAIN, 12));
+      setBorder(new EmptyBorder(8, 0, 0, 0));
+      setAlignmentX(CENTER_ALIGNMENT);
+      apply(0);
+    }
+
+    int height() {
+      if (getText().isEmpty()) return 0;
+      setSize(WIDTH, Short.MAX_VALUE);
+      return super.getPreferredSize().height;
+    }
+
+    private void apply(int height) {
+      var size = new Dimension(WIDTH, height);
+      setMinimumSize(size);
+      setPreferredSize(size);
+      setMaximumSize(size);
+    }
+
+    @Override
+    public void setText(String text) {
+      super.setText(text);
+      // Durante la construcción aún no hay vista que ajustar.
+      if (view == null) return;
+      setPreferredSize(null);
+      apply(height());
+      fit();
+    }
+  }
+
+  /** Icono de carpeta del selector. */
+  private static final class FolderIcon implements Icon {
+    public int getIconWidth() {
+      return 16;
+    }
+
+    public int getIconHeight() {
+      return 13;
+    }
+
+    public void paintIcon(Component c, Graphics graphics, int x, int y) {
+      var g = (Graphics2D) graphics.create();
+      g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+      g.setColor(new Color(0x8FBCF5));
+      g.fillRoundRect(x, y, 7, 5, 2, 2);
+      g.fillRoundRect(x, y + 2, 16, 11, 3, 3);
+      g.dispose();
+    }
+  }
+
+  /** Barra de desplazamiento fina, sin flechas. */
+  private static final class DarkScrollBar extends javax.swing.plaf.basic.BasicScrollBarUI {
+    @Override
+    protected void configureScrollBarColors() {
+      thumbColor = new Color(0x555B64);
+      trackColor = FIELD;
+    }
+
+    @Override
+    protected void paintThumb(Graphics g, JComponent c, Rectangle r) {
+      g.setColor(thumbColor);
+      g.fillRect(r.x + 1, r.y, r.width - 2, r.height);
+    }
+
+    @Override
+    protected JButton createDecreaseButton(int orientation) {
+      return none();
+    }
+
+    @Override
+    protected JButton createIncreaseButton(int orientation) {
+      return none();
+    }
+
+    private static JButton none() {
+      var b = new JButton();
+      b.setPreferredSize(new Dimension(0, 0));
+      return b;
+    }
   }
 
   /** Ruedita de configuración. */

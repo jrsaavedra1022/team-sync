@@ -56,6 +56,10 @@ El color del icono indica el estado: azul conectado (gira mientras transfiere), 
 - Es el modo por defecto. Para usar el panel en el navegador, ejecuta `java -jar sync-client.jar web`. Si tu sistema no tiene bandeja, el cliente lo indica y continúa así.
 - En Linux la bandeja depende del escritorio. En GNOME suele requerir una extensión de indicadores.
 
+## Redes de empresa, VPN y proxy
+
+El cliente usa el proxy configurado en Windows o macOS y confía en los certificados instalados en el sistema, además de los de Java. Así funciona con VPN o proxies que inspeccionan HTTPS. Al activar o quitar la VPN puede tardar alrededor de un minuto en reconectar; **Sync now** adelanta el reintento. No admite proxies que pidan usuario y contraseña. Para indicar un proxy a mano usa `java -Dhttps.proxyHost=proxy.empresa -Dhttps.proxyPort=8080 -jar sync-client.jar`.
+
 ## Comprobar la sincronización
 
 Crea un archivo de texto con un nombre nuevo en el primer equipo. Comprueba el contenido en el segundo, añade una línea allí y confirma que aparece en el primero. Revisa pendientes, conflictos y omisiones en ambos paneles. Un contador de pendientes a cero por sí solo no confirma la entrega.

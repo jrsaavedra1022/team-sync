@@ -223,7 +223,7 @@ final class Agent {
         URI link = URI.create(profile.server().replaceFirst("^http", "ws") + "/v2/link");
         socket =
             HTTP.newWebSocketBuilder()
-                .connectTimeout(Duration.ofSeconds(8))
+                .connectTimeout(Duration.ofSeconds(15))
                 .header("Authorization", "Bearer " + profile.token())
                 .header("X-Sync-Name", profile.name())
                 .header("X-Sync-Key", profile.publicKey())

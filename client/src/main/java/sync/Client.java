@@ -32,8 +32,22 @@ public class Client {
   static final Path POLICY = HOME.resolve("retention.json");
   static volatile Retention retention;
   static volatile Agent agent;
+  static {
+    // Como los navegadores: descarga el certificado intermedio si el servidor no lo envía.
+    System.setProperty("com.sun.security.enableAIAcaIssuers", "true");
+    // Usa el proxy configurado en el sistema, que puede cambiar al activar o quitar una VPN.
+    // Debe fijarse antes de crear el primer cliente HTTP.
+    if (System.getProperty("java.net.useSystemProxies") == null)
+      System.setProperty("java.net.useSystemProxies", "true");
+  }
+
   static final HttpClient HTTP =
-      HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(6)).build();
+      HttpClient.newBuilder()
+          .connectTimeout(Duration.ofSeconds(15))
+          .sslContext(Trust.context())
+          .build();
+  private static final String PROXY_LOGIN =
+      "The network proxy asks for a username and password, which this client does not support.";
   static final SecureRandom RNG = new SecureRandom();
   static final BufferedReader INPUT =
       new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
@@ -127,7 +141,7 @@ public class Client {
 
   static HttpRequest.Builder request(Profile p, String path) {
     return HttpRequest.newBuilder(URI.create(server(p.server) + path))
-        .timeout(Duration.ofSeconds(10));
+        .timeout(Duration.ofSeconds(20));
   }
 
   static Me me(Profile p) throws Exception {
@@ -137,6 +151,7 @@ public class Client {
             HttpResponse.BodyHandlers.ofByteArray());
     if (r.statusCode() == 401)
       throw new SecurityException("Not authorized. Check whether this device was removed.");
+    if (r.statusCode() == 407) throw new IOException(PROXY_LOGIN);
     if (r.statusCode() != 200) throw new IOException("Server HTTP " + r.statusCode());
     var me = JSON.readValue(r.body(), Me.class);
     if (!me.id.equals(p.id())) throw new SecurityException("Unexpected identity");
@@ -229,6 +244,7 @@ public class Client {
             .POST(HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(body)))
             .build();
     var res = HTTP.send(req, HttpResponse.BodyHandlers.ofByteArray());
+    if (res.statusCode() == 407) throw new IOException(PROXY_LOGIN);
     if (res.statusCode() != 200)
       throw new IOException(
           "Registration rejected HTTP "
