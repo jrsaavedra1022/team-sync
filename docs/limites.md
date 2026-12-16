@@ -1,0 +1,47 @@
+# Límite por archivo y recuperación
+
+El valor predeterminado es **100 MiB** (104 857 600 bytes). Un archivo de exactamente ese tamaño ocupa 400 bloques de 256 KiB. La cifra se aplica a cada archivo en cada cliente, no a la suma de una carpeta. El tamaño del bloque forma parte del protocolo y no cambia al subir el máximo.
+
+## Configurar en un cliente
+
+Con el agente detenido, usa una de estas variantes desde la carpeta de los JAR. No se necesita repetir el registro. Ejemplo para 250 MiB:
+
+**Cualquier sistema con Java 21**
+
+```sh
+java -Dsync.max-file-mib=250 -jar sync-client.jar run
+```
+
+**Bash o zsh**
+
+```sh
+SYNC_MAX_FILE_MIB=250 java -jar sync-client.jar run
+```
+
+**PowerShell**
+
+```powershell
+$env:SYNC_MAX_FILE_MIB = "250"
+java -jar sync-client.jar run
+```
+
+Se permiten enteros del 1 al 4096. La propiedad JVM tiene prioridad sobre la variable de entorno. Ambas se leen al arrancar. En un servicio, guarda la variable en su configuración para que persista en el siguiente arranque. Si no se proporciona ninguna se aplican 100 MiB. Un valor inválido impide iniciar el cliente. El relé no necesita conocer el límite ni tener espacio para toda la transferencia.
+
+Para enviar 250 MiB configura al menos ese valor en ambos equipos. Si el emisor omite un archivo sobre el máximo, no anuncia esa versión. Si el receptor tiene un límite inferior, puede recibir la primera trama con el tamaño total y rechazar la descarga sin publicar el contenido. Un archivo omitido no ordena eliminar la copia anterior en los otros participantes.
+
+## Comprobar el progreso
+
+Ejecuta `java -jar sync-client.jar status` desde otra terminal con el mismo perfil. Los contadores se actualizan aproximadamente cada tres segundos cuando hay conexión. El informe local puede ser anterior al último corte. La consulta de pares requiere el servidor disponible.
+
+| Campo local | Interpretación |
+| --- | --- |
+| maxFileMiB | Máximo del proceso que escribió el informe. |
+| skippedLocal, skippedRemote | Rutas omitidas por los límites. |
+| transfers | Transferencias activas con ruta, bytes verificados y tamaño total. -1 indica que aún no llegó la primera trama. |
+| blocksReceived | Bloques aceptados durante el proceso actual. |
+| resumedBytes | Suma de los desplazamientos que se retomaron desde disco en este proceso. No equivale al porcentaje global. |
+| pendingRequests | Objetos pendientes, incluidas descargas activas. |
+
+Ante un corte de red deja el cliente encendido. Si cerraste la aplicación, vuelve a iniciarla con el mismo SYNC_CLIENT_HOME y la misma carpeta. No borres partial, objects ni el índice. Cuando haya un par conectado que conserve la misma versión, el cliente verifica los bloques guardados y pide el primero que falte. Si cambia el contenido, se descarga la versión nueva desde cero. El servidor no puede entregar una copia cuando nadie la conserva en línea.
+
+Si se agota el disco, libera espacio fuera de los perfiles y revisa el estado antes de volver a iniciar. El cliente guarda instantáneas locales y puede necesitar varias veces el tamaño del archivo. Los parciales antiguos no se eliminan automáticamente. No uses la misma raíz en dos sincronizadores.

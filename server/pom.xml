@@ -1,0 +1,9 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <parent><groupId>local.sync</groupId><artifactId>team-sync</artifactId><version>0.2.0</version></parent>
+  <artifactId>sync-server</artifactId>
+  <dependencies>
+    <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-websocket</artifactId></dependency>
+  </dependencies>
+  <build><finalName>sync-server</finalName></build>
+</project>

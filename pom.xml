@@ -1,0 +1,19 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-parent</artifactId>
+    <version>3.5.16</version><relativePath/>
+  </parent>
+  <groupId>local.sync</groupId><artifactId>team-sync</artifactId><version>0.2.0</version>
+  <packaging>pom</packaging>
+  <modules><module>server</module><module>client</module></modules>
+  <name>Team Sync</name>
+  <licenses>
+    <license>
+      <name>MIT License</name>
+      <url>https://opensource.org/license/mit</url>
+    </license>
+  </licenses>
+  <properties><java.version>21</java.version></properties>
+  <build><plugins><plugin><groupId>org.springframework.boot</groupId><artifactId>spring-boot-maven-plugin</artifactId></plugin></plugins></build>
+</project>

@@ -1,0 +1,13 @@
+# Cambios
+
+## 0.2.0 · 2026-12-16
+
+- La transferencia usa bloques de 256 KiB y confirma su integridad con SHA-256. El receptor revalida el prefijo después de un corte o reinicio.
+- El máximo por cliente pasa de 1 a 100 MiB por defecto. Se configura al arrancar sin recompilar.
+- El estado local incluye progreso, omisiones y bytes recuperados. La API del servidor recibe solo contadores agregados.
+- WebSocket cambia de /v1/link a /v2/link. Actualiza el relé y todos los clientes durante la misma ventana. REST permanece en /v1.
+- Se incorporan licencia MIT, documentación de contribución y pruebas automáticas de transporte e integridad.
+
+## 0.1.0
+
+Piloto de dos aplicaciones con invitación, alta, control de grupos, transferencia de archivos completos y resolución mediante vectores de versión.
