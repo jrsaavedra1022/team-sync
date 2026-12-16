@@ -30,6 +30,8 @@ jobs:
           SYNC_ADMIN_FILE: /nonexistent/example.key
           SYNC_WEB_USER: example
         run: bash demo-mac.command --check
+      - name: Stateless server with users and passwords
+        run: python3 tests/stateless.py
       - name: Local dashboard
         run: python3 tests/panel.py
       - name: TLS and synchronization

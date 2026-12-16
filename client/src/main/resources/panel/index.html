@@ -10,12 +10,14 @@
   <p id="error" role="alert" hidden></p>
   <section id="setup" hidden>
     <h1>Conecta este equipo</h1>
-    <p>Usa una invitación del administrador y elige una carpeta para el grupo.</p>
+    <p>Usa el usuario y la contraseña que te dio el administrador, o un código de invitación, y elige una carpeta para el grupo.</p>
     <form id="join">
       <label>Servidor<input type="url" name="server" required placeholder="https://sync.example.org"></label>
       <label>Nombre del equipo<input name="name" required maxlength="48" placeholder="Portátil de Ana"></label>
       <label>Ruta absoluta de la carpeta<input name="folder" required placeholder="C:\Equipo o /Users/ana/Equipo"></label>
-      <label>Código de invitación<input type="password" autocomplete="off" name="code" required minlength="32" maxlength="32"></label>
+      <label>Usuario<input name="user" autocomplete="username" maxlength="64" placeholder="ana"></label>
+      <label>Contraseña<input type="password" autocomplete="current-password" name="password" maxlength="256"></label>
+      <label>O código de invitación (si no tienes usuario)<input type="password" autocomplete="off" name="code" maxlength="32"></label>
       <label class="check"><input type="checkbox" name="consent" required>Compartir los archivos de esta carpeta en ambos sentidos. Los cambios y borrados también se propagan.</label>
       <button>Vincular equipo</button>
     </form>

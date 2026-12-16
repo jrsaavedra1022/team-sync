@@ -1,58 +1,82 @@
 # Despliegue del relé
 
-## Docker
+## Servidor sin estado (recomendado para pods efímeros)
 
-Compila desde la raíz con `docker build -t team-sync:0.4.0 .`. Usa Java 21 y el wrapper de Gradle. El contenedor se ejecuta con UID 10001.
+Con `SYNC_CONFIG` el servidor lee un archivo de solo lectura y **no guarda nada en disco**: ni equipos, ni invitaciones, ni aprobaciones. Un pod que se reinicia, se mueve o pierde su volumen vuelve a funcionar al instante y los clientes se reconectan solos, sin repetir el alta. Los archivos sincronizados nunca pasan por el servidor.
 
-```sh
-export SYNC_WEB_USER=operador
-export SYNC_WEB_PASSWORD_HASH
-SYNC_WEB_PASSWORD_HASH="$(python3 deploy/web-hash.py)" && \
-  docker run -d --name team-sync --restart unless-stopped -e SYNC_WEB_USER -e SYNC_WEB_PASSWORD_HASH -p 127.0.0.1:8787:8787 -v team-sync-registry:/data team-sync:0.4.0
-docker exec team-sync java -jar /app/server.jar invite Proyecto
-docker exec team-sync java -jar /app/server.jar list
-docker exec team-sync java -jar /app/server.jar approve HUELLA
+```json
+{
+  "secret": "<al menos 32 caracteres aleatorios>",
+  "maxDevicesPerUser": 3,
+  "admin": { "user": "operador", "passwordHash": "<salt:hash>" },
+  "groups": [
+    {
+      "name": "Proyecto",
+      "users": [
+        { "user": "ana",  "passwordHash": "<salt:hash>" },
+        { "user": "luis", "passwordHash": "<salt:hash>" }
+      ]
+    }
+  ],
+  "blockedDevices": []
+}
 ```
 
-Si cambias SERVER_PORT ajusta también SYNC_ADMIN_URL y los puertos del contenedor y del Service.
+| Campo | Uso |
+| --- | --- |
+| secret | Firma los tokens (HMAC). Rotarlo cierra la sesión de todos los equipos. Trátalo como credencial. |
+| maxDevicesPerUser | Equipos **conectados a la vez** por usuario, de 1 a 16. Por defecto 3. |
+| admin | Cuenta del panel web. Opcional. Sin ella el panel no admite inicio de sesión. |
+| groups[].users[] | Un usuario por persona. Minúsculas, números, punto, guion. Único en todo el archivo. |
+| users[].epoch | Opcional. Súbelo para invalidar los tokens de ese usuario sin cambiar su contraseña. |
+| blockedDevices | Huellas completas de equipos que deben quedar fuera aunque su usuario exista. |
 
-## Kubernetes
+Genera cada usuario con `python3 deploy/team-user.py ana`. Imprime una contraseña aleatoria (se muestra una sola vez, entrégala por un canal privado) y el fragmento JSON para la lista `users`. Con `--ask` eliges tú la contraseña. Genera el `secret` con `openssl rand -hex 32` y el hash del administrador con `deploy/web-hash.py`.
 
-Usa una sola réplica con Recreate. El directorio de equipos es local y las sesiones WebSocket residen en ese proceso. El PVC conserva el registro tras recrear el pod. Necesitas una StorageClass predeterminada con bloqueo y renombrado atómico, y permiso de escritura para el grupo 10001. El Secret contiene una clave administrativa de 32 caracteres, ajena al ConfigMap y a Git.
+**Altas y bajas.** Para añadir a alguien, agrega su usuario al archivo. Para retirarlo, bórralo. El servidor relee el archivo cada pocos segundos, sin reiniciar. Los equipos de un usuario retirado pierden la conexión en unos 10 segundos y no pueden volver a entrar. Si el archivo nuevo es inválido, se conserva el anterior y se avisa en el registro. Si se filtra una contraseña, cámbiala. Los tokens ya emitidos siguen valiendo mientras exista el usuario, así que sube también su `epoch`.
 
-Carga la imagen en tu clúster de desarrollo o cambia newName en deploy/k8s/kustomization.yaml por la ruta publicada en tu registro. Comprueba antes el contexto y namespace. Crea el Secret una sola vez. Para los siguientes comandos usa Bash, Python 3, OpenSSL y kubectl. Primero revisa los recursos con Kustomize y confirma que la referencia de imagen es correcta.
+En este modo `invite`, `approve` y `revoke` responden 409. Una baja desde el panel se perdería al reiniciar, así que la única forma de cambiar permisos es editar el archivo. El panel web solo lista los equipos conectados.
+
+### Kubernetes
+
+Usa una sola réplica con Recreate: la lista de equipos conectados vive en memoria. No necesita PVC. El archivo va en un Secret y el estado temporal en un `emptyDir`. Comprueba antes el contexto y el namespace.
 
 ```sh
 kubectl config current-context
 kubectl kustomize deploy/k8s
 ```
 
-Cuando hayas verificado el contexto y la imagen, ejecuta este bloque en una terminal. Si falla la creación del Secret, resuelve el error antes de desplegar.
+Crea el Secret con el archivo de configuración. Mantén el archivo fuera de Git.
 
 ```sh
-(
-set -eu
-umask 077
-dir=$(mktemp -d)
-trap 'rm -f "$dir/admin.key" "$dir/web.hash" && rmdir "$dir"' EXIT
-openssl rand -hex 16 > "$dir/admin.key"
-python3 deploy/web-hash.py > "$dir/web.hash"
-kubectl create secret generic team-sync-admin --from-file="$dir/admin.key" --from-file="$dir/web.hash"
-)
-```
-
-Después de crear el Secret, aplica los recursos. Sustituye HUELLA por el identificador que hayas cotejado con el propietario del equipo.
-
-```sh
+kubectl create secret generic team-sync-config --from-file=config.json=./config.json
 kubectl apply -k deploy/k8s
 kubectl rollout status deployment/team-sync
-kubectl exec deployment/team-sync -- java -jar /app/server.jar invite Proyecto
-kubectl exec deployment/team-sync -- java -jar /app/server.jar list
-kubectl exec deployment/team-sync -- java -jar /app/server.jar approve HUELLA
 kubectl port-forward service/team-sync 8787:8787
 ```
 
-El último comando permite probar desde ese ordenador en http://127.0.0.1:8787. Para cambios de configuración reinicia el Deployment después de aplicar. Al rotar la clave reemplaza el Secret y reinicia el pod para que la CLI y el proceso usen la misma versión. Restringe RBAC y acceso al volumen. Al retirar el piloto conserva el registro si vas a reutilizar los perfiles.
+Para cambiar usuarios, actualiza el Secret. El kubelet propaga el cambio al pod en uno o dos minutos y el servidor lo recoge sin reiniciar.
+
+```sh
+kubectl create secret generic team-sync-config --from-file=config.json=./config.json \
+  --dry-run=client -o yaml | kubectl apply -f -
+```
+
+Carga la imagen en tu clúster o cambia `newName` en `deploy/k8s/kustomization.yaml` por tu registro.
+
+### Docker
+
+Compila con `docker build -t team-sync:0.4.0 .`. El contenedor usa UID 10001.
+
+```sh
+docker run -d --name team-sync --restart unless-stopped -p 127.0.0.1:8787:8787 \
+  -e SYNC_CONFIG=/etc/team-sync/config.json \
+  -v "$PWD/config.json:/etc/team-sync/config.json:ro" team-sync:0.4.0
+```
+
+## Servidor con invitaciones (modo anterior)
+
+Sin `SYNC_CONFIG` el servidor mantiene el registro en `SYNC_SERVER_HOME/registry.json`, con invitaciones de diez minutos y aprobación por huella. Requiere un volumen persistente: si se pierde, ningún cliente puede autenticarse. Los comandos son `invite`, `list`, `approve` y `revoke` (consulta el [README](../README.md#administración-por-terminal)). Para Kubernetes con este modo usa un PVC de 1 GiB, un Secret `team-sync-admin` con `admin.key` y `web.hash`, y las variables `SYNC_ADMIN_FILE`, `SYNC_WEB_USER` y `SYNC_WEB_PASSWORD_HASH`.
 
 ## Acceso desde otras redes
 
@@ -62,4 +86,4 @@ Usa un proxy o Ingress HTTPS con certificado válido para Java y soporte de Upgr
 
 Usa un dominio exclusivo. Ajusta hosts y gateways en [el ejemplo de VirtualService](../deploy/istio/virtual-service.yaml). El Gateway termina TLS con un certificado válido y el Service recibe HTTP. Aplica el ejemplo solo si dispones de Istio y de un Gateway HTTPS propio. La ruta WebSocket usa un tiempo de espera ilimitado.
 
-El usuario se configura en el ConfigMap y el verificador PBKDF2-SHA256 de 600 000 iteraciones en el Secret. Si omites ambas variables, el servidor permite administrar por CLI y rechaza el inicio de sesión web. Si defines solo una, falla el arranque. Elige tu propio usuario antes de desplegar. Si ya tienes un Secret con admin.key, conserva ese valor y añade únicamente web.hash. Reinicia el Deployment al rotar. Nunca publiques un Secret real en Git. El inicio de sesión devuelve una credencial de 30 minutos por pestaña. Se admiten hasta 32 sesiones y ocho fallos de acceso por minuto por servidor. Cierra sesión para invalidar el acceso de la pestaña.
+En modo sin estado, el usuario y el verificador PBKDF2-SHA256 de 600 000 iteraciones del administrador van en el bloque `admin` del archivo de configuración. En el modo anterior se usan `SYNC_WEB_USER` y `SYNC_WEB_PASSWORD_HASH`. Si omites ambos, el panel rechaza el inicio de sesión. Si defines solo uno, falla el arranque. Reinicia el servidor al cambiar la cuenta del administrador. Nunca publiques un Secret real en Git. El inicio de sesión devuelve una credencial de 30 minutos por pestaña. Se admiten hasta 32 sesiones y ocho fallos de acceso por minuto por servidor. Cierra sesión para invalidar el acceso de la pestaña.

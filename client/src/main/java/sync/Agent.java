@@ -199,6 +199,8 @@ final class Agent {
             HTTP.newWebSocketBuilder()
                 .connectTimeout(Duration.ofSeconds(8))
                 .header("Authorization", "Bearer " + profile.token())
+                .header("X-Sync-Name", profile.name())
+                .header("X-Sync-Key", profile.publicKey())
                 .buildAsync(link, new Incoming())
                 .join();
         nextStats = nextPeers = nextFull = nextReport = nextPing = 0;

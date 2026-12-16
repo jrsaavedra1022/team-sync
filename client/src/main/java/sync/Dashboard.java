@@ -33,7 +33,20 @@ final class Dashboard implements AutoCloseable {
         "Panel local privado (no compartas este enlace): http://" + host + "/#" + key);
   }
 
-  record Form(String server, String name, String folder, String code, boolean consent) {}
+  record Form(
+      String server,
+      String name,
+      String folder,
+      String code,
+      String user,
+      String password,
+      boolean consent) {}
+
+  private static boolean validCredentials(Form f) {
+    if (f.user != null && !f.user.isBlank())
+      return f.password != null && !f.password.isEmpty() && f.password.length() <= 256;
+    return f.code != null && f.code.matches("[A-Za-z0-9_-]{32}");
+  }
 
   private void reply(HttpExchange ex, int status, Object data) throws IOException {
     byte[] b;
@@ -116,10 +129,18 @@ final class Dashboard implements AutoCloseable {
               || f.server == null
               || f.name == null
               || f.folder == null
-              || f.code == null
-              || !f.code.matches("[A-Za-z0-9_-]{32}"))
-            throw new IllegalArgumentException("Comprueba el código y los campos.");
-          ready.complete(enroll(f.server, f.name, f.folder, f.code, f.consent));
+              || !validCredentials(f))
+            throw new IllegalArgumentException("Indica usuario y contraseña, o un código válido.");
+          boolean login = f.user != null && !f.user.isBlank();
+          ready.complete(
+              enroll(
+                  f.server,
+                  f.name,
+                  f.folder,
+                  login ? null : f.code,
+                  login ? f.user.trim() : null,
+                  login ? f.password : null,
+                  f.consent));
         } else if (path.equals("/api/retention")) {
           Retention policy =
               JSON.readerFor(Retention.class)

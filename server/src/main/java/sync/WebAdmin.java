@@ -12,13 +12,16 @@ import org.springframework.web.bind.annotation.*;
 /** Independent, short-lived sessions. The permanent CLI token never reaches the browser. */
 @RestController
 final class WebAdmin {
-  private final String user = System.getenv("SYNC_WEB_USER");
+  private final String user;
   private final Map<String, Long> sessions = new HashMap<>();
   private final Deque<Long> failures = new ArrayDeque<>();
   private final byte[] salt, expected;
 
   WebAdmin() {
-    String config = System.getenv("SYNC_WEB_PASSWORD_HASH");
+    // El archivo de configuración tiene prioridad sobre las variables de entorno.
+    var fromFile = Config.enabled() ? Config.live().admin : null;
+    user = fromFile != null ? fromFile.user() : System.getenv("SYNC_WEB_USER");
+    String config = fromFile != null ? fromFile.passwordHash() : System.getenv("SYNC_WEB_PASSWORD_HASH");
     if (config == null && user == null) {
       salt = expected = null;
       return;

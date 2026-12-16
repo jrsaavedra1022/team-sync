@@ -125,10 +125,33 @@ public class Client {
     String url = server(prompt("URL del servidor"));
     String name = prompt("Nombre del equipo");
     String folder = prompt("Carpeta dedicada para compartir");
-    enroll(url, name, folder, null, false);
+    String code =
+        System.console() == null
+            ? prompt("Código de invitación (Intro si usas usuario y contraseña)")
+            : new String(
+                    System.console().readPassword("Código de invitación (Intro si usas usuario) > "))
+                .trim();
+    String user = null, password = null;
+    if (code.isEmpty()) {
+      code = null;
+      user = prompt("Usuario");
+      password =
+          System.console() == null
+              ? prompt("Contraseña")
+              : new String(System.console().readPassword("Contraseña > ")).trim();
+      if (user.isEmpty()) throw new IllegalArgumentException("Indica un usuario o un código.");
+    }
+    enroll(url, name, folder, code, user, password, false);
   }
 
-  static Profile enroll(String url, String name, String folder, String code, boolean consent)
+  static Profile enroll(
+      String url,
+      String name,
+      String folder,
+      String code,
+      String user,
+      String password,
+      boolean consent)
       throws Exception {
     if (Files.exists(CONFIG)) throw new IllegalStateException("Perfil ya registrado.");
     url = server(url);
@@ -148,12 +171,13 @@ public class Client {
       if (ls.findAny().isPresent()
           && !consent
           && (code != null
+              || user != null
               || !"COMPARTIR"
                   .equals(prompt("Se compartirá " + dir + ". Escribe COMPARTIR para aceptar"))))
         throw new IllegalArgumentException(
             "La carpeta contiene datos. Confirma que quieres compartirlos.");
     }
-    if (code == null)
+    if (code == null && user == null)
       code =
           System.console() == null
               ? prompt("Código de invitación")
@@ -167,16 +191,14 @@ public class Client {
             b64(random(24)),
             b64(kp.getPublic().getEncoded()),
             b64(kp.getPrivate().getEncoded()));
-    var body =
-        Map.of(
-            "name",
-            name,
-            "code",
-            code,
-            "tokenHash",
-            hash(p.token.getBytes(StandardCharsets.UTF_8)),
-            "publicKey",
-            p.publicKey);
+    var body = new LinkedHashMap<String, String>();
+    body.put("name", name);
+    body.put("tokenHash", hash(p.token.getBytes(StandardCharsets.UTF_8)));
+    body.put("publicKey", p.publicKey);
+    if (user != null) {
+      body.put("user", user);
+      body.put("password", password);
+    } else body.put("code", code);
     var req =
         request(p, "/v1/join")
             .header("Content-Type", "application/json")
@@ -187,15 +209,24 @@ public class Client {
       throw new IOException(
           "Alta rechazada HTTP "
               + res.statusCode()
-              + " (código inválido, expirado o nombre duplicado)");
+              + (user != null
+                  ? " (usuario o contraseña incorrectos, nombre inválido o demasiados intentos)"
+                  : " (código inválido, expirado o nombre duplicado)"));
+    var answer = JSON.readTree(res.body());
+    // Con usuario y contraseña el servidor firma el token. Con invitación se usa el propio.
+    boolean issued = answer.hasNonNull("token");
+    if (issued)
+      p = new Profile(p.server, p.name, p.root, answer.get("token").asText(), p.publicKey, p.secret);
     save(CONFIG, JSON.writeValueAsBytes(p));
     save(dir.resolve(".sync-root"), p.id().getBytes(StandardCharsets.UTF_8));
     System.out.println(
         "Grupo: "
-            + JSON.readTree(res.body()).get("group").asText()
+            + answer.get("group").asText()
             + "\nHuella: "
             + p.id()
-            + "\nPendiente de aprobación. Inicia el cliente con run.");
+            + (issued
+                ? "\nEquipo vinculado. Inicia el cliente con run."
+                : "\nPendiente de aprobación. Inicia el cliente con run."));
     return p;
   }
 

@@ -6,19 +6,8 @@ data:
   SERVER_ADDRESS: "0.0.0.0"
   SERVER_PORT: "8787"
   SYNC_SERVER_HOME: /data/state
-  SYNC_ADMIN_FILE: /run/team-sync/admin.key
-  SYNC_WEB_USER: "operador"
+  SYNC_CONFIG: /etc/team-sync/config.json
   JAVA_TOOL_OPTIONS: "-Xms32m -Xmx192m -XX:+UseSerialGC"
----
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: team-sync-registry
-spec:
-  accessModes: [ReadWriteOnce]
-  resources:
-    requests:
-      storage: 1Gi
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -50,12 +39,6 @@ spec:
           ports:
             - name: http
               containerPort: 8787
-          env:
-            - name: SYNC_WEB_PASSWORD_HASH
-              valueFrom:
-                secretKeyRef:
-                  name: team-sync-admin
-                  key: web.hash
           envFrom:
             - configMapRef:
                 name: team-sync
@@ -81,21 +64,24 @@ spec:
             initialDelaySeconds: 45
             periodSeconds: 15
           volumeMounts:
-            - name: registry
+            - name: state
               mountPath: /data
             - name: tmp
               mountPath: /tmp
-            - name: admin
-              mountPath: /run/team-sync
+            - name: config
+              mountPath: /etc/team-sync
               readOnly: true
       volumes:
-        - name: admin
+        # La configuración declarativa es la única fuente de verdad. El servidor no guarda equipos,
+        # invitaciones ni aprobaciones, así que el pod puede reiniciarse o moverse en cualquier momento.
+        - name: config
           secret:
-            secretName: team-sync-admin
+            secretName: team-sync-config
             defaultMode: 0440
-        - name: registry
-          persistentVolumeClaim:
-            claimName: team-sync-registry
+        - name: state
+          emptyDir:
+            medium: Memory
+            sizeLimit: 8Mi
         - name: tmp
           emptyDir:
             medium: Memory

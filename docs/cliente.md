@@ -1,6 +1,6 @@
 # Conectar un equipo a un servidor existente
 
-Pide al administrador la dirección HTTPS y una invitación para tu grupo. El cliente se distribuye en el mismo repositorio que el servidor. Si solo vas a participar, basta con compilar y ejecutar el módulo `client`. Las credenciales de administración pertenecen al responsable del servidor.
+Pide al administrador la dirección HTTPS y tus credenciales: un usuario y una contraseña propios, o bien una invitación de un solo uso si el servidor usa el modo anterior. El cliente se distribuye en el mismo repositorio que el servidor. Si solo vas a participar, basta con compilar y ejecutar el módulo `client`. Las credenciales de administración pertenecen al responsable del servidor.
 
 ## Instalar
 
@@ -33,9 +33,11 @@ Para distribuir el cliente, copia únicamente `sync-client.jar` a una máquina c
 
 1. Si recibiste el JAR, ejecuta `java -jar sync-client.jar` desde su directorio. Si ya lo iniciaste al compilar, deja esa terminal abierta.
 2. Abre el enlace completo que imprime el cliente. Es privado, funciona en ese equipo y cambia al reiniciar. El panel de administración del servidor tiene otra dirección.
-3. Introduce la dirección base del servidor, por ejemplo `https://sync.example.org`, un nombre único en el grupo y la ruta absoluta de una carpeta nueva. Elige una ubicación independiente del repositorio, del perfil y de otros sincronizadores. Si la carpeta contiene archivos compatibles, se compartirán con todo el grupo.
-4. Pega el código, confirma el alcance y pulsa **Vincular equipo**. Pide otro código si caducó o ya se utilizó.
-5. Compara la huella completa con el administrador. Una vez aprobado el dispositivo, deja el agente activo y comprueba que hay otro equipo conectado al mismo grupo.
+3. Introduce la dirección base del servidor, por ejemplo `https://sync.example.org`, un nombre para este equipo y la ruta absoluta de una carpeta nueva. Elige una ubicación independiente del repositorio, del perfil y de otros sincronizadores. Si la carpeta contiene archivos compatibles, se compartirán con todo el grupo.
+4. Escribe tu usuario y tu contraseña, confirma el alcance y pulsa **Vincular equipo**. Con el servidor sin estado el equipo queda vinculado al instante. Por terminal, `join` pide el código de invitación: pulsa Intro para dejarlo vacío y escribir usuario y contraseña.
+5. Con el modo de invitaciones, pega el código en lugar de usuario y contraseña y compara la huella completa con el administrador hasta que apruebe el equipo. Después deja el agente activo y comprueba que hay otro equipo conectado al mismo grupo.
+
+Tu contraseña solo se usa en el alta. El cliente guarda el token que le entrega el servidor, no la contraseña. Un usuario puede conectar varios equipos a la vez hasta el límite que fije el administrador. Si el administrador te retira o cambia tu acceso, el cliente se detiene con `Autorización denegada`. Pide credenciales nuevas y registra el equipo en un perfil limpio.
 
 El administrador determina el grupo al emitir la invitación. Cada perfil sincroniza una carpeta y todos sus subdirectorios compatibles. Los cambios y borrados se propagan en ambos sentidos.
 

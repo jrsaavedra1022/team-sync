@@ -52,7 +52,8 @@ public class Server implements WebSocketConfigurer {
 
   record Registry(Map<String, Device> devices, Map<String, Invite> invites) {}
 
-  record Join(String code, String name, String publicKey, String tokenHash) {}
+  record Join(
+      String code, String name, String publicKey, String tokenHash, String user, String password) {}
 
   record Peer(String id, String name, String publicKey) {}
 
@@ -118,19 +119,56 @@ public class Server implements WebSocketConfigurer {
             .tryLock();
     if (lock == null)
       throw new IllegalStateException("Ya hay otro servidor usando este directorio.");
-    if (ADMIN.equals(HOME.resolve("admin.key")) && !Files.exists(ADMIN))
-      write(ADMIN, random().getBytes(StandardCharsets.UTF_8));
-    admin = Files.readString(ADMIN).trim();
+    if (Config.enabled()) {
+      // Modo declarativo: nada persiste. La clave de la CLI es opcional y puede ser efímera.
+      Config.live();
+      admin = Files.exists(ADMIN) ? Files.readString(ADMIN).trim() : random();
+      registry = new Registry(Map.of(), Map.of());
+    } else {
+      if (ADMIN.equals(HOME.resolve("admin.key")) && !Files.exists(ADMIN))
+        write(ADMIN, random().getBytes(StandardCharsets.UTF_8));
+      admin = Files.readString(ADMIN).trim();
+      registry =
+          Files.exists(DB)
+              ? JSON.readValue(DB.toFile(), Registry.class)
+              : new Registry(Map.of(), Map.of());
+    }
     if (!admin.matches("[A-Za-z0-9_-]{32}"))
       throw new IllegalStateException("Clave administrativa inválida");
-    registry =
-        Files.exists(DB)
-            ? JSON.readValue(DB.toFile(), Registry.class)
-            : new Registry(Map.of(), Map.of());
+    var sweeper =
+        Executors.newSingleThreadScheduledExecutor(
+            r -> {
+              var t = new Thread(r, "sweeper");
+              t.setDaemon(true);
+              return t;
+            });
+    sweeper.scheduleWithFixedDelay(this::sweep, 10, 10, TimeUnit.SECONDS);
+  }
+
+  /** Cierra las sesiones cuyo permiso ya no está en el registro o en el archivo de configuración. */
+  void sweep() {
+    for (var s : List.copyOf(online.values())) {
+      try {
+        if (!allowed(s)) s.close(CloseStatus.POLICY_VIOLATION);
+      } catch (Exception ignored) {
+      }
+    }
+  }
+
+  static Device deviceOf(WebSocketSession s) {
+    return (Device) s.getAttributes().get("device");
+  }
+
+  boolean allowed(WebSocketSession s) {
+    var d = deviceOf(s);
+    if (!Config.enabled()) return d.equals(registry.devices.get(d.id));
+    return Config.live().valid((Config.Member) s.getAttributes().get("member"));
   }
 
   static String auth(String h) {
-    check(h != null && h.startsWith("Bearer ") && h.length() == 39, HttpStatus.UNAUTHORIZED);
+    check(
+        h != null && h.startsWith("Bearer ") && h.length() >= 39 && h.length() <= 220,
+        HttpStatus.UNAUTHORIZED);
     return h.substring(7);
   }
 
@@ -144,6 +182,13 @@ public class Server implements WebSocketConfigurer {
   }
 
   Device device(String h) {
+    if (Config.enabled()) {
+      var m =
+          Config.live()
+              .member(auth(h))
+              .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
+      return new Device(m.id(), m.user(), m.group(), "", "", true);
+    }
     String digest = hash(auth(h));
     return registry.devices.values().stream()
         .filter(d -> d.tokenHash.equals(digest))
@@ -157,10 +202,48 @@ public class Server implements WebSocketConfigurer {
     registry = next;
   }
 
+  /** Con configuración declarativa los equipos se gestionan editando el archivo. */
+  static void imperative() {
+    check(!Config.enabled(), HttpStatus.CONFLICT);
+  }
+
+  static void checkKey(String publicKey) {
+    try {
+      var k =
+          KeyFactory.getInstance("X25519")
+              .generatePublic(new X509EncodedKeySpec(Base64.getDecoder().decode(publicKey)));
+      if (publicKey == null
+          || publicKey.length() != 60
+          || !Base64.getEncoder().encodeToString(k.getEncoded()).equals(publicKey))
+        throw new IllegalArgumentException();
+    } catch (Exception e) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+    }
+  }
+
+  private final Map<String, Deque<Long>> failures = new HashMap<>();
+
+  private synchronized void throttle(String user) {
+    long cut = System.currentTimeMillis() - 60000;
+    if (failures.size() > 2000) failures.clear();
+    var all = failures.computeIfAbsent("*", k -> new ArrayDeque<>());
+    var mine = failures.computeIfAbsent("u:" + user, k -> new ArrayDeque<>());
+    all.removeIf(t -> t <= cut);
+    mine.removeIf(t -> t <= cut);
+    check(all.size() < 60 && mine.size() < 8, HttpStatus.TOO_MANY_REQUESTS);
+  }
+
+  private synchronized void failed(String user) {
+    long now = System.currentTimeMillis();
+    failures.computeIfAbsent("*", k -> new ArrayDeque<>()).add(now);
+    failures.computeIfAbsent("u:" + user, k -> new ArrayDeque<>()).add(now);
+  }
+
   @PostMapping("/v1/invites")
   synchronized Map<String, Object> invite(
       @RequestHeader("Authorization") String h, @RequestParam String group) throws Exception {
     isAdmin(h);
+    imperative();
     String code = random();
     long until = System.currentTimeMillis() + 600000;
     var all = new HashMap<>(registry.invites);
@@ -171,7 +254,36 @@ public class Server implements WebSocketConfigurer {
   }
 
   @PostMapping("/v1/join")
-  synchronized Map<String, String> join(@RequestBody Join j) throws Exception {
+  Map<String, String> join(@RequestBody Join j) throws Exception {
+    return Config.enabled() ? joinWithPassword(j) : joinWithInvite(j);
+  }
+
+  /** Usuario y contraseña del archivo de configuración. No se guarda nada: se devuelve un token. */
+  Map<String, String> joinWithPassword(Join j) throws Exception {
+    check(
+        j.user != null
+            && j.user.length() <= 64
+            && j.password != null
+            && !j.password.isEmpty()
+            && j.password.length() <= 256
+            && j.publicKey != null,
+        HttpStatus.BAD_REQUEST);
+    label(j.name);
+    checkKey(j.publicKey);
+    throttle(j.user);
+    var cfg = Config.live();
+    var found = cfg.login(j.user, j.password.toCharArray());
+    if (found.isEmpty()) {
+      failed(j.user);
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+    }
+    String id = hash(j.publicKey);
+    String token = cfg.issue(id, found.get());
+    check(cfg.member(token).isPresent(), HttpStatus.FORBIDDEN);
+    return Map.of("id", id, "group", found.get().group(), "token", token);
+  }
+
+  synchronized Map<String, String> joinWithInvite(Join j) throws Exception {
     check(
         j.code != null
             && j.code.length() == 32
@@ -184,15 +296,7 @@ public class Server implements WebSocketConfigurer {
     var invites = new HashMap<>(registry.invites);
     Invite inv = invites.remove(hash(j.code));
     check(inv != null && inv.expires > System.currentTimeMillis(), HttpStatus.FORBIDDEN);
-    try {
-      var k =
-          KeyFactory.getInstance("X25519")
-              .generatePublic(new X509EncodedKeySpec(Base64.getDecoder().decode(j.publicKey)));
-      if (!Base64.getEncoder().encodeToString(k.getEncoded()).equals(j.publicKey))
-        throw new IllegalArgumentException();
-    } catch (Exception e) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
-    }
+    checkKey(j.publicKey);
     check(
         !registry.devices.containsKey(id)
             && registry.devices.values().stream()
@@ -210,6 +314,16 @@ public class Server implements WebSocketConfigurer {
   @GetMapping("/v1/devices")
   List<Info> devices(@RequestHeader("Authorization") String h) {
     isAdmin(h);
+    if (Config.enabled())
+      return online.values().stream()
+          .map(
+              x -> {
+                var d = deviceOf(x);
+                var m = (Config.Member) x.getAttributes().get("member");
+                return new Info(
+                    d.id, m.user() + " / " + d.name, d.group, true, true, reports.get(d.id));
+              })
+          .toList();
     return registry.devices.values().stream()
         .map(
             d ->
@@ -222,6 +336,7 @@ public class Server implements WebSocketConfigurer {
   synchronized Info approve(@RequestHeader("Authorization") String h, @PathVariable String id)
       throws Exception {
     isAdmin(h);
+    imperative();
     var devices = new HashMap<>(registry.devices);
     Device d = devices.get(id);
     check(d != null, HttpStatus.NOT_FOUND);
@@ -234,6 +349,7 @@ public class Server implements WebSocketConfigurer {
   synchronized void revoke(@RequestHeader("Authorization") String h, @PathVariable String id)
       throws Exception {
     isAdmin(h);
+    imperative();
     var devices = new HashMap<>(registry.devices);
     devices.remove(id);
     persist(devices, registry.invites);
@@ -271,16 +387,22 @@ public class Server implements WebSocketConfigurer {
         "group",
         me.group,
         "peers",
-        registry.devices.values().stream()
-            .filter(
-                d ->
-                    me.approved
-                        && d.approved
-                        && d.group.equals(me.group)
-                        && !d.id.equals(me.id)
-                        && online.containsKey(d.id))
-            .map(d -> new Peer(d.id, d.name, d.publicKey))
-            .toList());
+        Config.enabled()
+            ? online.values().stream()
+                .map(Server::deviceOf)
+                .filter(d -> d.group.equals(me.group) && !d.id.equals(me.id))
+                .map(d -> new Peer(d.id, d.name, d.publicKey))
+                .toList()
+            : registry.devices.values().stream()
+                .filter(
+                    d ->
+                        me.approved
+                            && d.approved
+                            && d.group.equals(me.group)
+                            && !d.id.equals(me.id)
+                            && online.containsKey(d.id))
+                .map(d -> new Peer(d.id, d.name, d.publicKey))
+                .toList());
   }
 
   @Bean
@@ -302,7 +424,30 @@ public class Server implements WebSocketConfigurer {
                   WebSocketHandler handler,
                   Map<String, Object> attrs) {
                 try {
-                  var d = device(req.getHeaders().getFirst("Authorization"));
+                  String header = req.getHeaders().getFirst("Authorization");
+                  var d = device(header);
+                  if (d.approved && Config.enabled()) {
+                    var cfg = Config.live();
+                    var m = cfg.member(auth(header)).orElseThrow();
+                    String key = req.getHeaders().getFirst("X-Sync-Key");
+                    check(key != null && hash(key).equals(d.id), HttpStatus.FORBIDDEN);
+                    checkKey(key);
+                    String name = label(req.getHeaders().getFirst("X-Sync-Name"));
+                    long others =
+                        online.values().stream()
+                            .filter(
+                                x ->
+                                    m.user()
+                                            .equals(
+                                                ((Config.Member) x.getAttributes().get("member"))
+                                                    .user())
+                                        && !deviceOf(x).id.equals(d.id))
+                            .count();
+                    check(others < cfg.maxDevices, HttpStatus.FORBIDDEN);
+                    attrs.put("member", m);
+                    attrs.put("device", new Device(d.id, name, d.group, key, "", true));
+                    return true;
+                  }
                   if (d.approved) {
                     attrs.put("device", d);
                     return true;
@@ -326,7 +471,7 @@ public class Server implements WebSocketConfigurer {
 
     public void afterConnectionEstablished(WebSocketSession s) throws Exception {
       var d = owner(s);
-      if (!d.equals(registry.devices.get(d.id))) {
+      if (!allowed(s)) {
         s.close();
         return;
       }
@@ -344,7 +489,7 @@ public class Server implements WebSocketConfigurer {
       if (buf.remaining() < 92
           || buf.remaining() > LIMIT
           || online.get(from.id) != s
-          || !from.equals(registry.devices.get(from.id))) {
+          || !allowed(s)) {
         s.close(CloseStatus.POLICY_VIOLATION);
         return;
       }
@@ -353,7 +498,7 @@ public class Server implements WebSocketConfigurer {
       var dest = online.get(new String(target, StandardCharsets.US_ASCII));
       if (dest == null || dest == s) return;
       Device to = owner(dest);
-      if (!to.equals(registry.devices.get(to.id)) || !to.group.equals(from.group)) return;
+      if (!allowed(dest) || !to.group.equals(from.group)) return;
       byte[] frame = new byte[64 + buf.remaining()];
       System.arraycopy(from.id.getBytes(StandardCharsets.US_ASCII), 0, frame, 0, 64);
       buf.get(frame, 64, buf.remaining());
@@ -369,8 +514,11 @@ public class Server implements WebSocketConfigurer {
       System.out.println(
           "Servidor activo en puerto "
               + app.getEnvironment().getProperty("local.server.port")
-              + " | Registro: "
-              + HOME);
+              + (Config.enabled()
+                  ? " | Configuración declarativa: "
+                      + Config.live().userCount()
+                      + " usuarios, sin estado en disco"
+                  : " | Registro: " + HOME));
       return;
     }
     if (args[0].equals("help") || (!args[0].equals("list") && args.length < 2)) {
@@ -403,6 +551,9 @@ public class Server implements WebSocketConfigurer {
                 HttpRequest.BodyPublishers.noBody())
             .build();
     var response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+    if (response.statusCode() == 409)
+      throw new IllegalStateException(
+          "El servidor usa configuración declarativa: edita el archivo SYNC_CONFIG.");
     if (response.statusCode() != 200)
       throw new IllegalStateException("HTTP " + response.statusCode());
     if (args[0].equals("invite"))

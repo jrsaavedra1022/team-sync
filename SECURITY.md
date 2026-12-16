@@ -8,6 +8,10 @@ Si un equipo se pierde, revoca su ID, retira el acceso a la red y rota los secre
 
 Los clientes confían en el administrador para recibir el directorio de claves públicas. La confidencialidad del contenido en el relé no protege frente a un administrador que agregue un cliente bajo su control. Las claves de identidad son persistentes y no proporcionan secreto hacia adelante por archivo. Protege las carpetas de perfil con cifrado de disco y permisos de usuario. El protocolo no resuelve ataques de escritores maliciosos ni garantiza protección contra cambios simultáneos de rutas locales por procesos hostiles.
 
+## Modo sin estado
+
+Con usuario y contraseña no hay aprobación por huella: quien tenga una contraseña válida entra en el grupo con permiso de escribir y borrar. Usa una contraseña por persona, entrégala por un canal privado y retira al usuario del archivo si se filtra. El `secret` del archivo permite fabricar tokens válidos: guárdalo en un Secret, fuera de Git, con acceso restringido, y rótalo si se compromete (esto cierra todas las sesiones). El servidor limita los intentos de alta fallidos, pero no sustituye un proxy con limitación de tráfico. Retirar un usuario no borra las copias que sus equipos ya recibieron.
+
 ## Perfiles, copias y registros
 
 - Usa una carpeta vacía y dedicada. Mantén el directorio de perfil fuera de la carpeta compartida y del repositorio. Para incorporar otro equipo crea una identidad nueva.

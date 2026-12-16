@@ -17,6 +17,7 @@ Pensado para grupos pequeños de confianza. El administrador controla las altas.
 | Probar en una máquina | Compila ambos módulos y ejecuta la demo local de esta página. |
 | Administrar equipos | [Inicia el servidor](#administración-desde-el-navegador) y crea una invitación para cada equipo. |
 | Desplegar un servidor | [Docker, Kubernetes e Istio](docs/despliegue.md). |
+| Servidor en un pod efímero | [Modo sin estado](docs/despliegue.md#servidor-sin-estado-recomendado-para-pods-efímeros): un archivo de configuración con un usuario y una contraseña por miembro. Sin disco, sin invitaciones. |
 
 ### Descargar y compilar
 
@@ -86,6 +87,19 @@ java -jar server/build/libs/sync-server.jar approve HUELLA
 java -jar server/build/libs/sync-server.jar revoke HUELLA
 ```
 
+### Servidor sin estado: un usuario por miembro
+
+Si el servidor corre en un pod que puede reiniciarse o no tiene volumen fijo, no uses invitaciones. Escribe un archivo con los grupos y sus usuarios y arráncalo con `SYNC_CONFIG`.
+
+```sh
+python3 deploy/team-user.py ana   # imprime la contraseña y el fragmento JSON del usuario
+SYNC_CONFIG=./config.json java -jar server/build/libs/sync-server.jar
+```
+
+Cada miembro recibe la URL, su usuario y su contraseña. Para retirarlo, borra su usuario del archivo. El servidor relee el archivo sin reiniciar. Guía completa en [despliegue](docs/despliegue.md#servidor-sin-estado-recomendado-para-pods-efímeros).
+
+Quien tiene una contraseña válida entra en el grupo sin aprobación por huella y puede modificar y borrar toda la carpeta. Entrega las contraseñas por un canal privado, usa una por persona y rota la de quien la haya compartido. Con invitaciones conservas la aprobación manual.
+
 ## Configuración y operación
 
 | Variable | Valor inicial | Uso |
@@ -100,7 +114,8 @@ java -jar server/build/libs/sync-server.jar revoke HUELLA
 | SYNC_WEB_PASSWORD_HASH | Sin definir | Verificador generado con `deploy/web-hash.py` |
 | SERVER_ADDRESS | 127.0.0.1 | Dirección de escucha del servidor fuera de Docker |
 | SERVER_PORT | 8787 | Puerto HTTP del servidor |
-| SYNC_SERVER_HOME | ~/.sync-server | Identidades, permisos, invitaciones y bloqueo |
+| SYNC_SERVER_HOME | ~/.sync-server | Bloqueo y, sin SYNC_CONFIG, identidades, permisos e invitaciones |
+| SYNC_CONFIG | Sin definir | Archivo de configuración declarativa. Activa el modo sin estado |
 | SYNC_ADMIN_FILE | SYNC_WEB_USER | Sin definir | Nombre de la cuenta de administración web |
 | SYNC_WEB_PASSWORD_HASH | Sin definir | Verificador generado con `deploy/web-hash.py` |
 | SERVER_ADDRESS | 127.0.0.1 | Dirección de escucha del servidor fuera de Docker |
