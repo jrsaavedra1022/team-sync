@@ -297,6 +297,10 @@ with tempfile.TemporaryDirectory() as folder:
         wait("A a B", lambda: path("B").read_text() == "contenido-privado-demo")
         assert not path("D").exists()
         for item in (root / "server").rglob("*"):
+            # Windows denies reads on the server's exclusive process lock.
+            if item == root / "server" / ".lock":
+                assert item.is_file() and item.stat().st_size == 0
+                continue
             if item.is_file():
                 data = item.read_bytes()
                 assert (
