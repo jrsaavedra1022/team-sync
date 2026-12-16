@@ -43,11 +43,17 @@ El administrador determina el grupo al emitir la invitación. Cada perfil sincro
 
 ## Icono en la bandeja
 
-`java -jar sync-client.jar tray` hace lo mismo que el arranque normal y añade un icono junto al reloj (barra de menú en macOS). Su color indica el estado: verde al día, azul girando mientras transfiere, ámbar esperando a otros equipos o sin configurar, gris en pausa y rojo si hay un error o está desconectado. El menú ofrece **Sincronizar ahora**, **Pausar** o **Reanudar sincronización**, **Abrir panel** y **Salir**. El doble clic en Windows, o el clic en otros sistemas, equivale a sincronizar ahora.
+`java -jar sync-client.jar tray` añade un icono junto al reloj (barra de menú en macOS) y no usa el navegador. Un clic abre una ventana pequeña:
 
-- **Sincronizar ahora** adelanta el escaneo completo de la carpeta, envía el resumen a los pares conectados y, si estabas desconectado, salta la espera del reintento. Sin otro equipo conectado no hay con quién sincronizar y el estado será "Esperando otros equipos".
-- **Pausar** cierra la conexión y deja de vigilar la carpeta. Al reanudar se reconcilian los cambios de ambos lados, y los borrados hechos durante la pausa se propagan igual que cualquier otro.
-- Los mismos botones están en el panel local, que sirve también si tu sistema no tiene bandeja. En ese caso `tray` lo indica y continúa como `web`.
+- Sin perfil, pide servidor, nombre del equipo, carpeta, usuario y contraseña. También admite un código de invitación.
+- Con perfil, muestra un interruptor para conectar y desconectar y, debajo, **Sync now**.
+- La ruedita de abajo a la derecha abre la configuración. Permite cambiar el servidor y el nombre del equipo. Para otro usuario o carpeta, **Change user or folder** desvincula el equipo y vuelve al acceso. Los archivos se quedan donde están y el estado anterior se aparta en una carpeta `anterior-…` del perfil.
+
+El color del icono indica el estado: azul conectado (gira mientras transfiere), ámbar esperando a otros equipos o sin configurar, gris desconectado y rojo si hay un error de conexión. La ventana se oculta con Esc, con otro clic en el icono o, ya registrado, al hacer clic fuera. Para salir usa el menú del clic derecho, que ofrece **Connect** o **Disconnect**, **Sync now**, **Open** y **Quit**.
+
+- **Sync now** adelanta el escaneo completo de la carpeta, envía el resumen a los pares conectados y, si no había conexión, salta la espera del reintento. Sin otro equipo conectado no hay con quién sincronizar y el estado será "Esperando otros equipos".
+- **Disconnect** cierra la conexión y deja de vigilar la carpeta. Al conectar se reconcilian los cambios de ambos lados, y los borrados hechos mientras tanto se propagan igual que cualquier otro.
+- Si tu sistema no tiene bandeja, `tray` lo indica y continúa como `web`, con el panel local.
 - En Linux la bandeja depende del escritorio. En GNOME suele requerir una extensión de indicadores.
 
 ## Comprobar la sincronización

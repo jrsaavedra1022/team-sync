@@ -1,0 +1,671 @@
+package sync;
+
+import static sync.Client.*;
+
+import java.awt.*;
+import java.awt.event.*;
+import java.awt.geom.*;
+import java.io.IOException;
+import java.net.ConnectException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+
+/**
+ * Contenido de la ventana que abre el icono de bandeja. Sin perfil pide las credenciales; con perfil
+ * muestra un interruptor para conectar y desconectar.
+ */
+final class Popup extends JPanel {
+  static final Color BLUE = new Color(0x2F7DE1);
+  private static final Color BACK = new Color(0x0B0D10);
+  private static final Color FIELD = new Color(0x1C2026);
+  private static final Color FOOTER = new Color(0x2A2F36);
+  private static final Color TEXT = Color.WHITE;
+  private static final Color MUTED = new Color(0x9AA3AE);
+  private static final Color ERROR = new Color(0xFF7B72);
+
+  /** Lo que la ventana le pide al icono de bandeja. */
+  interface Host {
+    void enrolled(Profile profile);
+
+    void save(Profile updated);
+
+    void unlink(Profile profile);
+
+    void syncNow();
+
+    void hide();
+
+    void quit();
+
+    /** La vista cambió de alto. */
+    void resized();
+  }
+
+  private final CardLayout cards = new CardLayout();
+  private final JPanel body = new JPanel(cards);
+  private final Host host;
+  private Profile profile;
+  private String view;
+
+  // Ajustes
+  private final JTextField editServer = field(new JTextField());
+  private final JTextField editName = field(new JTextField());
+  private final JTextField currentFolder = field(new JTextField());
+  private final JTextField currentUser = field(new JTextField());
+  private final JLabel notice = label(" ", 12, ERROR);
+  private final JTextField maxSize = field(new JTextField(5));
+  private final JTextField checkEvery = field(new JTextField(5));
+  private final JTextField partialHours = field(new JTextField(5));
+  private final JTextField cacheHours = field(new JTextField(5));
+  private final JTextField cleanMinutes = field(new JTextField(5));
+  private final JLabel advancedNotice = label(" ", 12, ERROR);
+  private final JButton gear = link("", this::toggleSettings);
+  private final JButton sync = button("Sync now");
+  private final JLabel result = label(" ", 12, MUTED);
+  /** Momento del clic en sincronizar, o 0 si no hay ninguno en curso. */
+  private long syncStarted;
+  private long resultUntil;
+  private final JPanel footer = new JPanel(new BorderLayout());
+
+  // Acceso
+  private final JTextField server = field(new JTextField("https://"));
+  private final JTextField name =
+      field(new JTextField(System.getenv().getOrDefault("COMPUTERNAME", "")));
+  private final JTextField folder =
+      field(new JTextField(Path.of(System.getProperty("user.home"), "TeamSync").toString()));
+  private final JTextField user = field(new JTextField());
+  private final JPasswordField password = field(new JPasswordField());
+  private final JCheckBox invite = check("I have an invitation code");
+  private final JCheckBox consent = check("Share files already in the folder");
+  private final JLabel userLabel = label("Username", 12, MUTED);
+  private final JLabel passwordLabel = label("Password", 12, MUTED);
+  private final JButton enter = button("Sign in");
+  private final JLabel error = label(" ", 12, ERROR);
+
+  // Conexión
+  final Switch toggle = new Switch();
+  private final JLabel title = label("Disconnected", 24, TEXT);
+  private final JLabel detail = label(" ", 14, MUTED);
+  private final JTextField fingerprint = new JTextField();
+
+  Popup(Host host, Profile current) {
+    this.host = host;
+    this.profile = current;
+    setLayout(new BorderLayout());
+    setBackground(BACK);
+    setBorder(BorderFactory.createLineBorder(FOOTER));
+
+    var brand = label("TEAM SYNC", 30, BLUE);
+    brand.setFont(brand.getFont().deriveFont(Font.BOLD));
+    brand.setBorder(new EmptyBorder(16, 0, 6, 0));
+    add(brand, BorderLayout.NORTH);
+
+    body.setOpaque(false);
+    body.add(loginView(), "login");
+    body.add(connectionView(), "main");
+    body.add(settingsView(), "settings");
+    body.add(confirmView(), "confirm");
+    body.add(advancedView(), "advanced");
+    add(body, BorderLayout.CENTER);
+
+    footer.setBackground(FOOTER);
+    footer.setBorder(new EmptyBorder(8, 12, 8, 12));
+    gear.setIcon(new Gear());
+    gear.setToolTipText("Settings");
+    gear.getAccessibleContext().setAccessibleName("Settings");
+    footer.add(gear, BorderLayout.EAST);
+    add(footer, BorderLayout.SOUTH);
+    // Sin botón de cerrar: Esc, el icono de la bandeja o un clic fuera ocultan la ventana.
+    registerKeyboardAction(
+        e -> host.hide(),
+        KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0),
+        JComponent.WHEN_IN_FOCUSED_WINDOW);
+
+    showView(current == null ? "login" : "main");
+  }
+
+  private void showView(String next) {
+    view = next;
+    cards.show(body, next);
+    footer.setVisible(!next.equals("login"));
+    // Cada vista ocupa solo lo que necesita.
+    int height =
+        switch (next) {
+          case "login" -> 510;
+          case "settings" -> 470;
+          case "advanced" -> 390;
+          default -> 370;
+        };
+    setPreferredSize(new Dimension(340, height));
+    host.resized();
+  }
+
+  boolean showingMain() {
+    return view.equals("main");
+  }
+
+  void toggleSettings() {
+    if (profile == null) return;
+    if (view.equals("settings") || view.equals("confirm") || view.equals("advanced")) {
+      showView("main");
+      return;
+    }
+    editServer.setText(profile.server());
+    editName.setText(profile.name());
+    currentFolder.setText(profile.root());
+    currentFolder.setCaretPosition(0);
+    currentUser.setText(account());
+    notice.setText(" ");
+    showView("settings");
+  }
+
+  private void showAdvanced() {
+    var settings = Client.Settings.current();
+    var policy = Client.retention != null ? Client.retention : new Retention(72, 24, 60);
+    maxSize.setText(String.valueOf(settings.maxFileMiB()));
+    checkEvery.setText(String.valueOf(settings.checkSeconds()));
+    partialHours.setText(String.valueOf(policy.partialHours()));
+    cacheHours.setText(String.valueOf(policy.cacheHours()));
+    cleanMinutes.setText(String.valueOf(policy.intervalMinutes()));
+    advancedNotice.setText(" ");
+    showView("advanced");
+  }
+
+  private JPanel tabs(boolean advanced) {
+    var general = button("General");
+    var other = button("Advanced");
+    (advanced ? general : other).setBackground(FIELD);
+    general.addActionListener(e -> showView("settings"));
+    other.addActionListener(e -> showAdvanced());
+    var bar = new JPanel(new GridLayout(1, 2, 4, 0));
+    bar.setOpaque(false);
+    bar.add(general);
+    bar.add(other);
+    return bar;
+  }
+
+  private JPanel advancedView() {
+    var form = column();
+    form.setBorder(new EmptyBorder(0, 28, 10, 28));
+    add(form, tabs(true));
+    form.add(Box.createVerticalStrut(12));
+    number(form, "Max file size (MB)", maxSize);
+    number(form, "Full folder check every (s)", checkEvery);
+    number(form, "Stale downloads (hours)", partialHours);
+    number(form, "Unused cache (hours)", cacheHours);
+    number(form, "Clean every (minutes)", cleanMinutes);
+    form.add(Box.createVerticalStrut(6));
+    var store = button("Save");
+    store.addActionListener(e -> storeAdvanced());
+    add(form, store);
+    add(form, advancedNotice);
+    return form;
+  }
+
+  private static void number(JPanel form, String text, JTextField input) {
+    var line = new JPanel(new BorderLayout(8, 0));
+    line.setOpaque(false);
+    var title = label(text, 12, MUTED);
+    title.setHorizontalAlignment(SwingConstants.LEFT);
+    line.add(title, BorderLayout.CENTER);
+    input.setHorizontalAlignment(JTextField.RIGHT);
+    line.add(input, BorderLayout.EAST);
+    add(form, line);
+    line.setMaximumSize(new Dimension(Integer.MAX_VALUE, 30));
+    form.add(Box.createVerticalStrut(4));
+  }
+
+  private void storeAdvanced() {
+    Client.Settings settings;
+    Retention policy;
+    try {
+      settings = new Client.Settings(read(maxSize), read(checkEvery));
+      policy = new Retention(read(partialHours), read(cacheHours), read(cleanMinutes));
+    } catch (NumberFormatException e) {
+      advancedNotice.setText("Use whole numbers only.");
+      return;
+    } catch (IllegalArgumentException e) {
+      advancedNotice.setText(
+          "<html><div style='text-align:center;width:200px'>" + e.getMessage() + "</div></html>");
+      return;
+    }
+    boolean restart = !settings.equals(Client.Settings.current());
+    try {
+      Client.save(POLICY, JSON.writeValueAsBytes(policy));
+      if (restart) Client.save(Client.SETTINGS, JSON.writeValueAsBytes(settings));
+    } catch (IOException e) {
+      advancedNotice.setText("Could not save the settings.");
+      return;
+    }
+    Client.retention = policy;
+    showView("main");
+    saved();
+    if (restart) {
+      settings.use();
+      host.save(profile);
+    }
+  }
+
+  private static int read(JTextField input) {
+    return Integer.parseInt(input.getText().trim());
+  }
+
+  private void saved() {
+    result.setText("Settings saved");
+    resultUntil = System.currentTimeMillis() + 4000;
+  }
+
+  /** Tras guardar o desvincular. Sin perfil vuelve al acceso con los datos anteriores. */
+  void changed(Profile next, Profile previous) {
+    profile = next;
+    if (next == null && previous != null) {
+      server.setText(previous.server());
+      name.setText(previous.name());
+      folder.setText(previous.root());
+      consent.setSelected(false);
+      showView("login");
+    } else showView("main");
+  }
+
+  private static String account() {
+    try {
+      var file = HOME.resolve("account");
+      return Files.exists(file) ? Files.readString(file) : "—";
+    } catch (IOException e) {
+      return "—";
+    }
+  }
+
+  private JPanel settingsView() {
+    var form = column();
+    form.setBorder(new EmptyBorder(0, 28, 10, 28));
+    add(form, tabs(false));
+    form.add(Box.createVerticalStrut(8));
+    row(form, label("Server", 12, MUTED), editServer);
+    row(form, label("Device name", 12, MUTED), editName);
+    currentFolder.setEditable(false);
+    currentUser.setEditable(false);
+    row(form, label("Synced folder", 12, MUTED), currentFolder);
+    row(form, label("Username", 12, MUTED), currentUser);
+    form.add(Box.createVerticalStrut(8));
+    var store = button("Save");
+    store.addActionListener(e -> store());
+    add(form, store);
+    form.add(Box.createVerticalStrut(8));
+    var other = button("Change user or folder");
+    other.setBackground(FOOTER);
+    other.addActionListener(e -> showView("confirm"));
+    add(form, other);
+    add(form, notice);
+    return form;
+  }
+
+  private void store() {
+    String url, device = editName.getText().trim();
+    try {
+      url = Client.server(editServer.getText().trim());
+    } catch (RuntimeException e) {
+      notice.setText("Enter a valid https:// address.");
+      return;
+    }
+    if (device.isEmpty()) {
+      notice.setText("Enter a device name.");
+      return;
+    }
+    var p = profile;
+    showView("main");
+    if (url.equals(p.server()) && device.equals(p.name())) return;
+    profile = new Profile(url, device, p.root(), p.token(), p.publicKey(), p.secret());
+    saved();
+    host.save(profile);
+  }
+
+  /** Confirmación dentro de la propia ventana, con el mismo estilo. */
+  private JPanel confirmView() {
+    var view = column();
+    view.setBorder(new EmptyBorder(20, 28, 10, 28));
+    add(view, label("Change user or folder?", 18, TEXT));
+    view.add(Box.createVerticalStrut(10));
+    var text =
+        label(
+            "<html><div style='text-align:center;width:190px'>This device will stop syncing and"
+                + " you will need to sign in again. Your files stay in the folder.</div></html>",
+            13,
+            MUTED);
+    add(view, text);
+    view.add(Box.createVerticalStrut(24));
+    var yes = button("Continue");
+    yes.addActionListener(
+        e -> {
+          showView("main");
+          host.unlink(profile);
+        });
+    add(view, yes);
+    view.add(Box.createVerticalStrut(8));
+    var no = button("Cancel");
+    no.setBackground(FOOTER);
+    no.addActionListener(e -> showView("settings"));
+    add(view, no);
+    return view;
+  }
+
+  private void syncClicked() {
+    if (!sync.getForeground().equals(TEXT) || syncStarted != 0) return;
+    syncStarted = System.currentTimeMillis();
+    resultUntil = 0;
+    host.syncNow();
+    sync.setText("Syncing…");
+    result.setText(" ");
+  }
+
+  /** El botón dice que está trabajando y después cómo terminó. */
+  private void syncFeedback(boolean connected, String state, int busy) {
+    long now = System.currentTimeMillis();
+    if (syncStarted != 0) {
+      // Un mínimo visible: sin cambios, la sincronización termina al instante.
+      if (connected && (now - syncStarted < 1500 || busy > 0)) return;
+      syncStarted = 0;
+      sync.setText("Sync now");
+      if (!connected) return;
+      resultUntil = now + 5000;
+      result.setText(
+          state.equals("Connected to group")
+              ? "Done, all up to date"
+              : state.startsWith("Waiting")
+                  ? "No other devices connected"
+                  : "Could not sync");
+    } else if (now > resultUntil) result.setText(" ");
+  }
+
+  /** Refleja el estado del agente en el interruptor y los textos. */
+  void update(boolean attached, boolean paused, String state, int busy) {
+    boolean failed = state.startsWith("Authorization") || state.startsWith("Stopped");
+    toggle.setEnabled(attached);
+    toggle.setSelected(attached && !paused);
+    boolean canSync = attached && !paused;
+    sync.setBackground(canSync ? BLUE : FOOTER);
+    sync.setForeground(canSync ? TEXT : MUTED);
+    syncFeedback(canSync, state, busy);
+    String head, text;
+    if (!attached) {
+      head = "Connecting…";
+      text = " ";
+    } else if (paused) {
+      head = "Disconnected";
+      text = failed ? state : "Your folder is not syncing.";
+    } else if (state.equals("Connected to group")) {
+      head = "Connected";
+      text = "Your folder is in sync.";
+    } else if (state.startsWith("Waiting")) {
+      head = "Connected";
+      text = "Waiting for other devices.";
+    } else if (state.startsWith("Pending")) {
+      head = "Pending";
+      text = "The administrator must approve this device.";
+    } else {
+      head = "Connecting…";
+      text = state.equals("Disconnected") ? "No connection. Retrying." : " ";
+    }
+    title.setText(head);
+    detail.setText("<html><div style='text-align:center;width:200px'>" + text + "</div></html>");
+    boolean pending = attached && !paused && state.startsWith("Pending");
+    fingerprint.setVisible(pending && profile != null);
+    if (fingerprint.isVisible()) fingerprint.setText(profile.id());
+  }
+
+  private JPanel loginView() {
+    var form = column();
+    form.setBorder(new EmptyBorder(0, 28, 10, 28));
+    row(form, label("Server", 12, MUTED), server);
+    row(form, label("Device name", 12, MUTED), name);
+
+    var choose = button("…");
+    choose.addActionListener(e -> chooseFolder());
+    var picker = new JPanel(new BorderLayout(6, 0));
+    picker.setOpaque(false);
+    picker.add(folder, BorderLayout.CENTER);
+    picker.add(choose, BorderLayout.EAST);
+    row(form, label("Folder to sync", 12, MUTED), picker);
+
+    row(form, userLabel, user);
+    row(form, passwordLabel, password);
+    invite.addActionListener(
+        e -> {
+          boolean code = invite.isSelected();
+          userLabel.setVisible(!code);
+          user.setVisible(!code);
+          passwordLabel.setText(code ? "Invitation code" : "Password");
+          password.setText("");
+        });
+    add(form, invite);
+    add(form, consent);
+    form.add(Box.createVerticalStrut(8));
+    add(form, enter);
+    add(form, error);
+    enter.addActionListener(e -> join());
+    password.addActionListener(e -> enter.doClick());
+    return form;
+  }
+
+  private JPanel connectionView() {
+    var view = column();
+    fingerprint.setEditable(false);
+    fingerprint.setHorizontalAlignment(JTextField.CENTER);
+    field(fingerprint).setVisible(false);
+    fingerprint.setMaximumSize(new Dimension(280, 30));
+    view.add(Box.createVerticalStrut(12));
+    for (JComponent c : new JComponent[] {toggle, title, detail, fingerprint}) {
+      c.setAlignmentX(CENTER_ALIGNMENT);
+      view.add(c);
+      view.add(Box.createVerticalStrut(c == toggle ? 16 : 6));
+    }
+    sync.setAlignmentX(CENTER_ALIGNMENT);
+    sync.addActionListener(e -> syncClicked());
+    // El botón va debajo del texto de estado.
+    result.setAlignmentX(CENTER_ALIGNMENT);
+    view.add(Box.createVerticalStrut(8));
+    view.add(sync);
+    view.add(Box.createVerticalStrut(6));
+    view.add(result);
+    return view;
+  }
+
+  private void chooseFolder() {
+    var chooser = nativeChooser();
+    chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+    if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION)
+      folder.setText(chooser.getSelectedFile().getAbsolutePath());
+  }
+
+  /** El selector de carpetas con el aspecto del sistema, sin cambiar el resto de la ventana. */
+  private static JFileChooser nativeChooser() {
+    var previous = UIManager.getLookAndFeel();
+    try {
+      UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
+      try {
+        return new JFileChooser(System.getProperty("user.home"));
+      } finally {
+        UIManager.setLookAndFeel(previous);
+      }
+    } catch (ReflectiveOperationException | UnsupportedLookAndFeelException e) {
+      return new JFileChooser(System.getProperty("user.home"));
+    }
+  }
+
+  private void join() {
+    boolean code = invite.isSelected();
+    String url = server.getText().trim(), device = name.getText().trim();
+    String dir = folder.getText().trim(), login = user.getText().trim();
+    String secret = new String(password.getPassword());
+    if (device.isEmpty() || (!code && login.isEmpty()) || secret.isEmpty()) {
+      fail(code ? "Fill in the fields and the code." : "Fill in the fields, username and password.");
+      return;
+    }
+    if (code && !secret.trim().matches("[A-Za-z0-9_-]{32}")) {
+      fail("The invitation code is not valid.");
+      return;
+    }
+    enter.setEnabled(false);
+    error.setText(" ");
+    new SwingWorker<Profile, Void>() {
+      protected Profile doInBackground() throws Exception {
+        return enroll(
+            url,
+            device,
+            dir,
+            code ? secret.trim() : null,
+            code ? null : login,
+            code ? null : secret,
+            consent.isSelected());
+      }
+
+      protected void done() {
+        enter.setEnabled(true);
+        try {
+          profile = get();
+          password.setText("");
+          if (!code) Client.save(HOME.resolve("account"), login.getBytes(StandardCharsets.UTF_8));
+          showView("main");
+          host.enrolled(profile);
+        } catch (Exception e) {
+          fail(reason(e.getCause()));
+        }
+      }
+    }.execute();
+  }
+
+  private static String reason(Throwable e) {
+    if (e instanceof ConnectException) return "Could not connect to the server.";
+    if ((e instanceof IllegalArgumentException
+            || e instanceof IllegalStateException
+            || e instanceof IOException && !(e instanceof FileSystemException))
+        && e.getMessage() != null) return e.getMessage();
+    return "Check the server and the folder.";
+  }
+
+  private void fail(String message) {
+    error.setText("<html><div style='text-align:center;width:200px'>" + message + "</div></html>");
+  }
+
+  private static JPanel column() {
+    var p = new JPanel();
+    p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
+    p.setOpaque(false);
+    return p;
+  }
+
+  private static void add(JPanel form, JComponent c) {
+    c.setAlignmentX(CENTER_ALIGNMENT);
+    c.setMaximumSize(new Dimension(Integer.MAX_VALUE, c.getPreferredSize().height + 12));
+    form.add(c);
+  }
+
+  private static void row(JPanel form, JLabel title, JComponent input) {
+    title.setHorizontalAlignment(SwingConstants.LEFT);
+    add(form, title);
+    add(form, input);
+    input.setMaximumSize(new Dimension(Integer.MAX_VALUE, 30));
+    form.add(Box.createVerticalStrut(4));
+  }
+
+  private static JLabel label(String text, int size, Color color) {
+    var l = new JLabel(text, SwingConstants.CENTER);
+    l.setFont(new Font("Segoe UI", Font.PLAIN, size));
+    l.setForeground(color);
+    l.setAlignmentX(CENTER_ALIGNMENT);
+    return l;
+  }
+
+  private static <T extends JTextField> T field(T f) {
+    f.setBackground(FIELD);
+    f.setForeground(TEXT);
+    f.setCaretColor(TEXT);
+    f.setFont(new Font("Segoe UI", Font.PLAIN, 13));
+    f.setBorder(
+        BorderFactory.createCompoundBorder(
+            BorderFactory.createLineBorder(FOOTER), new EmptyBorder(5, 8, 5, 8)));
+    return f;
+  }
+
+  private static JCheckBox check(String text) {
+    var c = new JCheckBox(text);
+    c.setOpaque(false);
+    c.setForeground(MUTED);
+    c.setFocusPainted(false);
+    c.setFont(new Font("Segoe UI", Font.PLAIN, 12));
+    return c;
+  }
+
+  private static JButton button(String text) {
+    var b = new JButton(text);
+    b.setUI(new javax.swing.plaf.basic.BasicButtonUI());
+    b.setBackground(BLUE);
+    b.setForeground(TEXT);
+    b.setFocusPainted(false);
+    b.setFont(new Font("Segoe UI", Font.BOLD, 13));
+    b.setBorder(new EmptyBorder(8, 12, 8, 12));
+    return b;
+  }
+
+  private static JButton link(String text, Runnable action) {
+    var b = button(text);
+    b.setBackground(FOOTER);
+    b.setBorder(new EmptyBorder(2, 4, 2, 4));
+    b.addActionListener(e -> action.run());
+    return b;
+  }
+
+  /** Ruedita de configuración. */
+  private static final class Gear implements Icon {
+    public int getIconWidth() {
+      return 18;
+    }
+
+    public int getIconHeight() {
+      return 18;
+    }
+
+    public void paintIcon(Component c, Graphics graphics, int x, int y) {
+      var g = (Graphics2D) graphics.create();
+      g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+      g.translate(x + 9, y + 9);
+      var shape = new Area(new Ellipse2D.Double(-6, -6, 12, 12));
+      for (int k = 0; k < 8; k++) {
+        var tooth = new Rectangle2D.Double(-1.8, -9, 3.6, 5);
+        shape.add(
+            new Area(AffineTransform.getRotateInstance(k * Math.PI / 4).createTransformedShape(tooth)));
+      }
+      shape.subtract(new Area(new Ellipse2D.Double(-3, -3, 6, 6)));
+      g.setColor(TEXT);
+      g.fill(shape);
+      g.dispose();
+    }
+  }
+
+  /** Interruptor grande: azul y a la derecha si está conectado, gris y a la izquierda si no. */
+  static final class Switch extends JToggleButton {
+    Switch() {
+      setPreferredSize(new Dimension(170, 86));
+      setMaximumSize(getPreferredSize());
+      setContentAreaFilled(false);
+      setBorderPainted(false);
+      setFocusPainted(false);
+      setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+      getAccessibleContext().setAccessibleName("Connect or disconnect");
+    }
+
+    @Override
+    protected void paintComponent(Graphics graphics) {
+      var g = (Graphics2D) graphics.create();
+      g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+      int w = getWidth(), h = getHeight(), knob = h - 16;
+      g.setColor(isSelected() ? BLUE : new Color(0x555B64));
+      g.fill(new RoundRectangle2D.Double(0, 0, w, h, h, h));
+      g.setColor(Color.WHITE);
+      g.fill(new Ellipse2D.Double(isSelected() ? w - knob - 8 : 8, 8, knob, knob));
+      g.dispose();
+    }
+  }
+}

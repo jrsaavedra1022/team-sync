@@ -32,13 +32,13 @@ final class ContentStore {
       if (n >= 1 && n <= 4096) return n * MIB;
     } catch (NumberFormatException ignored) {
     }
-    throw new IllegalArgumentException("SYNC_MAX_FILE_MIB debe ser un entero entre 1 y 4096");
+    throw new IllegalArgumentException("SYNC_MAX_FILE_MIB must be an integer from 1 to 4096");
   }
 
   static void space(Path folder, long required) throws IOException {
     if (Files.getFileStore(folder).getUsableSpace() < RESERVE + required)
       throw new FileSystemException(
-          folder.toString(), null, "Espacio insuficiente. Se reservan 128 MiB.");
+          folder.toString(), null, "Not enough disk space. 128 MiB are kept free.");
   }
 
   static MessageDigest sha() {
@@ -60,7 +60,7 @@ final class ContentStore {
     try (var input = Files.newInputStream(from, LinkOption.NOFOLLOW_LINKS)) {
       for (int n; (n = input.read(buffer)) != -1; ) {
         read += n;
-        if (read > bound) throw new IOException("El archivo creció durante la lectura");
+        if (read > bound) throw new IOException("The file grew while being read");
         md.update(buffer, 0, n);
         to.write(buffer, 0, n);
       }
@@ -70,7 +70,7 @@ final class ContentStore {
 
   Path object(String key) {
     if (key == null || !key.matches("[0-9a-f]{64}"))
-      throw new IllegalArgumentException("SHA-256 inválido");
+      throw new IllegalArgumentException("Invalid SHA-256");
     return objects.resolve(key);
   }
 
@@ -89,7 +89,7 @@ final class ContentStore {
 
   void publish(Path source, Path dest, String expected, BeforePublish guard) throws IOException {
     if (!Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS) || Files.size(source) > limit)
-      throw new IOException("Objeto ausente o sobre el límite configurado");
+      throw new IOException("Object missing or above the configured limit");
     Path parent = Files.createDirectories(dest.getParent());
     space(parent, Files.size(source));
     Path tmp = Files.createTempFile(parent, ".sync-tmp-", ".part");
@@ -99,7 +99,7 @@ final class ContentStore {
         actual = stream(source, java.nio.channels.Channels.newOutputStream(channel), limit);
         channel.force(true);
       }
-      if (!expected.equals(actual)) throw new IOException("La huella cambió durante la copia");
+      if (!expected.equals(actual)) throw new IOException("The fingerprint changed during the copy");
       guard.validate();
       Files.move(tmp, dest, ATOMIC_MOVE, REPLACE_EXISTING);
     } finally {
@@ -173,7 +173,7 @@ final class ContentStore {
       if (!Files.exists(part) && !Files.exists(ledger)) return;
       try (var file = FileChannel.open(part, CREATE, READ, WRITE, LinkOption.NOFOLLOW_LINKS);
           var sums = FileChannel.open(ledger, CREATE, READ, WRITE, LinkOption.NOFOLLOW_LINKS)) {
-        if (file.size() > limit) throw new IOException("Descarga parcial superior al límite local");
+        if (file.size() > limit) throw new IOException("Partial download is above the local limit");
         byte[] bytes = new byte[BLOCK], sum = new byte[32];
         var md = sha();
         while (offset + BLOCK <= file.size() && sums.position() + 32 <= sums.size()) {
@@ -195,7 +195,7 @@ final class ContentStore {
           || (total != -1 && total != block.size)
           || block.data.length != Math.min(BLOCK, block.size - offset)
           || !Client.hash(block.data).equals(block.checksum))
-        throw new IOException("Bloque inválido o fuera de secuencia");
+        throw new IOException("Invalid or out-of-order block");
       total = block.size;
       space(partials, block.data.length);
       append(part, block.data);
@@ -205,7 +205,7 @@ final class ContentStore {
       if (!key.equals(digest(part))) {
         Files.deleteIfExists(ledger);
         Files.deleteIfExists(part);
-        throw new IOException("SHA-256 final incorrecto. Descarga descartada.");
+        throw new IOException("Final SHA-256 mismatch. Download discarded.");
       }
       Files.move(part, target, ATOMIC_MOVE, REPLACE_EXISTING);
       Files.deleteIfExists(ledger);

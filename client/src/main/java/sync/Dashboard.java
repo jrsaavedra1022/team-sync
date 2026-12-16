@@ -34,7 +34,7 @@ final class Dashboard implements AutoCloseable {
     Files.deleteIfExists(HOME.resolve("status.json"));
     http.start();
     System.out.println(
-        "Panel local privado (no compartas este enlace): http://" + host + "/#" + key);
+        "Private local panel (do not share this link): http://" + host + "/#" + key);
   }
 
   record Form(
@@ -77,7 +77,7 @@ final class Dashboard implements AutoCloseable {
       String origin = headers.getFirst("Origin");
       if (!host.equals(headers.getFirst("Host"))
           || origin != null && !origin.equals("http://" + host)) {
-        reply(ex, 403, "Origen rechazado");
+        reply(ex, 403, "Origin rejected");
         return;
       }
       String path = ex.getRequestURI().getPath();
@@ -98,7 +98,7 @@ final class Dashboard implements AutoCloseable {
         return;
       }
       if (!("Bearer " + key).equals(headers.getFirst("Authorization"))) {
-        reply(ex, 403, "Abre el enlace privado de la consola.");
+        reply(ex, 403, "Open the private link shown in the console.");
         return;
       }
       if (get && path.equals("/api/status")) {
@@ -120,12 +120,12 @@ final class Dashboard implements AutoCloseable {
       }
       if (!"POST".equals(ex.getRequestMethod())
           || !"application/json".equals(headers.getFirst("Content-Type"))) {
-        reply(ex, 405, "Acción inválida");
+        reply(ex, 405, "Invalid action");
         return;
       }
       byte[] body = ex.getRequestBody().readNBytes(8193);
       if (body.length > 8192) {
-        reply(ex, 413, "Datos demasiado largos");
+        reply(ex, 413, "Request too large");
         return;
       }
       try {
@@ -136,7 +136,7 @@ final class Dashboard implements AutoCloseable {
               || f.name == null
               || f.folder == null
               || !validCredentials(f))
-            throw new IllegalArgumentException("Indica usuario y contraseña, o un código válido.");
+            throw new IllegalArgumentException("Enter a username and password, or a valid code.");
           boolean login = f.user != null && !f.user.isBlank();
           ready.complete(
               enroll(
@@ -149,12 +149,12 @@ final class Dashboard implements AutoCloseable {
                   f.consent));
         } else if (Set.of("/api/pause", "/api/resume", "/api/sync").contains(path)) {
           var running = Client.agent;
-          if (running == null) throw new IllegalArgumentException("Este equipo aún no está vinculado.");
+          if (running == null) throw new IllegalArgumentException("This device is not linked yet.");
           switch (path) {
             case "/api/pause" -> running.paused = true;
             case "/api/resume" -> running.paused = false;
             default -> {
-              if (running.paused) throw new IllegalArgumentException("Reanuda la sincronización primero.");
+              if (running.paused) throw new IllegalArgumentException("Resume sync first.");
               running.syncNow = true;
             }
           }
@@ -172,7 +172,7 @@ final class Dashboard implements AutoCloseable {
           save(POLICY, JSON.writeValueAsBytes(policy));
           retention = policy;
         } else {
-          reply(ex, 409, "Acción no disponible.");
+          reply(ex, 409, "Action not available.");
           return;
         }
       } catch (Exception e) {
@@ -181,10 +181,10 @@ final class Dashboard implements AutoCloseable {
             400,
             e instanceof IllegalArgumentException && e.getMessage() != null
                 ? e.getMessage()
-                : "Revisa los valores, la carpeta, el servidor y la invitación.");
+                : "Check the values, folder, server and invitation.");
         return;
       }
-      reply(ex, 200, "Guardado");
+      reply(ex, 200, "Saved");
     }
   }
 

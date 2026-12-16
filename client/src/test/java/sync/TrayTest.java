@@ -9,12 +9,12 @@ class TrayTest {
   @Test
   void stateDecidesTheIcon() {
     assertEquals(Tray.Mood.WAIT, Tray.mood(false, false, "", 0));
-    assertEquals(Tray.Mood.OFF, Tray.mood(true, true, "Conectado al grupo", 3));
-    assertEquals(Tray.Mood.BAD, Tray.mood(true, false, "Autorización denegada", 0));
-    assertEquals(Tray.Mood.BAD, Tray.mood(true, false, "Desconectado", 0));
-    assertEquals(Tray.Mood.WAIT, Tray.mood(true, false, "Esperando otros equipos", 0));
-    assertEquals(Tray.Mood.BUSY, Tray.mood(true, false, "Conectado al grupo", 2));
-    assertEquals(Tray.Mood.OK, Tray.mood(true, false, "Conectado al grupo", 0));
+    assertEquals(Tray.Mood.OFF, Tray.mood(true, true, "Connected to group", 3));
+    assertEquals(Tray.Mood.BAD, Tray.mood(true, false, "Authorization denied", 0));
+    assertEquals(Tray.Mood.BAD, Tray.mood(true, false, "Disconnected", 0));
+    assertEquals(Tray.Mood.WAIT, Tray.mood(true, false, "Waiting for other devices", 0));
+    assertEquals(Tray.Mood.BUSY, Tray.mood(true, false, "Connected to group", 2));
+    assertEquals(Tray.Mood.OK, Tray.mood(true, false, "Connected to group", 0));
   }
 
   @Test

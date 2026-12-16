@@ -20,7 +20,7 @@ public final class SyncCore {
           || clock.values().stream().anyMatch(n -> n <= 0)
           || clock.keySet().stream().anyMatch(String::isBlank)
           || sha256.filter(s -> !s.matches("[0-9a-f]{64}")).isPresent())
-        throw new IllegalArgumentException("Versión inválida");
+        throw new IllegalArgumentException("Invalid version");
     }
 
     public boolean deleted() {
@@ -48,7 +48,7 @@ public final class SyncCore {
     Map<String, Long> clock = new HashMap<>();
     for (var base : bases) base.clock.forEach((k, v) -> clock.merge(k, v, Long::max));
     if (sequence <= clock.getOrDefault(device, 0L))
-      throw new IllegalArgumentException("Contador reutilizado");
+      throw new IllegalArgumentException("Counter reused");
     clock.put(device, sequence);
     return new Version(clock, device, modifiedMs, hash);
   }
@@ -62,7 +62,7 @@ public final class SyncCore {
       for (Version w : all) {
         if (v.equals(w)) continue;
         if (v.clock.equals(w.clock))
-          throw new IllegalArgumentException("Mismo vector con metadatos diferentes");
+          throw new IllegalArgumentException("Same vector with different metadata");
         if (w.covers(v)) superseded = true;
       }
       if (!superseded) heads.add(v);

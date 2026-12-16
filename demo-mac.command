@@ -32,7 +32,7 @@ for id in A B; do
   export SYNC_CLIENT_HOME="$lab/perfil-$id"
   code=$("${j[@]}" "$S" invite Laboratorio)
   printf '%s\n' "$SYNC_ADMIN_URL" "$id" "$lab/$id" "$code" | "${j[@]}" "$C" join > "$lab/alta-$id.log"
-  fingerprint=$(sed -n 's/^Huella: //p' "$lab/alta-$id.log")
+  fingerprint=$(sed -n 's/^Fingerprint: //p' "$lab/alta-$id.log")
   "${j[@]}" "$S" approve "$fingerprint" >/dev/null
   "${j[@]}" "$C" run > "$lab/$id.log" 2>&1 &
   pids+=("$!")

@@ -47,7 +47,7 @@ with tempfile.TemporaryDirectory() as tmp:
             return json.load(res)
 
     try:
-        link = next(line for line in client.stdout if "Panel local" in line)
+        link = next(line for line in client.stdout if "local panel" in line)
         ui, key = re.search(r"(http://127.0.0.1:\d+)/#(\S+)", link).groups()
         for path in ["/", "/ui.js", "/ui.css"]:
             assert http.urlopen(ui + path).status == 200

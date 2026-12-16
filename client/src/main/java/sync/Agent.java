@@ -56,6 +56,8 @@ final class Agent {
   volatile String state = "";
   /** Controles manuales, usados por el icono de bandeja y por el panel local. */
   volatile boolean paused, syncNow;
+  /** Termina {@link #run} para aplicar un cambio de configuración. */
+  volatile boolean stopped;
 
   volatile int busy;
 
@@ -97,7 +99,7 @@ final class Agent {
   /** Espera hasta que pase el tiempo, o hasta que se pida sincronizar o pausar. */
   boolean nap(long ms) throws InterruptedException {
     long end = System.currentTimeMillis() + ms;
-    while (System.currentTimeMillis() < end && !paused) {
+    while (System.currentTimeMillis() < end && !paused && !stopped) {
       if (syncNow) {
         syncNow = false;
         return true;
@@ -189,7 +191,7 @@ final class Agent {
     try {
       reclaimed += policy.clean(HOME, keep, Instant.ofEpochMilli(now));
     } catch (IOException e) {
-      System.err.println("No se completó la limpieza del perfil. Se reintentará.");
+      System.err.println("Profile cleanup did not finish. It will be retried.");
     }
   }
 
@@ -198,22 +200,22 @@ final class Agent {
   }
 
   void run() throws Exception {
-    System.out.println("Huella: " + self + " | " + index.root);
-    System.out.println("Límite por archivo: " + FILE_LIMIT / ContentStore.MIB + " MiB");
+    System.out.println("Fingerprint: " + self + " | " + index.root);
+    System.out.println("File size limit: " + FILE_LIMIT / ContentStore.MIB + " MiB");
     int delay = 1;
-    while (true) {
+    while (!stopped) {
       try {
         maintain(System.currentTimeMillis());
         index.checkRoot();
         if (paused) {
           syncNow = false;
-          if (!"Pausado".equals(state)) report("Pausado");
+          if (!"Paused".equals(state)) report("Paused");
           nap(500);
           continue;
         }
         var config = me(profile);
         if (!config.approved()) {
-          report("Pendiente de aprobación");
+          report("Pending approval");
           nap(3000);
           continue;
         }
@@ -228,9 +230,9 @@ final class Agent {
                 .buildAsync(link, new Incoming())
                 .join();
         nextStats = nextPeers = nextFull = nextReport = nextPing = 0;
-        fullScan = System.currentTimeMillis() + 120000;
+        fullScan = System.currentTimeMillis() + checkSeconds * 1000L;
         delay = 1;
-        while (!paused && !socket.isInputClosed() && !socket.isOutputClosed()) {
+        while (!paused && !stopped && !socket.isInputClosed() && !socket.isOutputClosed()) {
           long now = System.currentTimeMillis();
           maintain(now);
           if (syncNow) {
@@ -240,17 +242,18 @@ final class Agent {
             fullScan = 0;
             nextFull = 0;
             nextPeers = 0;
+            nextReport = 0;
           }
           if (index.events()) nextScan = Math.min(nextScan, now + 500);
           if (now >= nextScan) {
             index.scan(now >= fullScan);
-            if (now >= fullScan) fullScan = now + 120000;
+            if (now >= fullScan) fullScan = now + checkSeconds * 1000L;
             nextScan = now + 5000;
           }
           boolean all = now >= nextFull;
           if (now >= nextPeers) {
             Me m = me(profile);
-            if (!m.approved()) throw new SecurityException("Permiso retirado");
+            if (!m.approved()) throw new SecurityException("Permission revoked");
             Set<String> present = new HashSet<>();
             for (Peer p : m.peers()) {
               present.add(p.id());
@@ -289,32 +292,32 @@ final class Agent {
             index.dirty.clear();
           }
           if (now >= nextReport) {
-            report(peers.isEmpty() ? "Esperando otros equipos" : "Conectado al grupo");
+            report(peers.isEmpty() ? "Waiting for other devices" : "Connected to group");
             nextReport = now + 3000;
           }
           byte[] packet = inbox.poll(180, TimeUnit.MILLISECONDS);
           if (packet != null) handle(packet);
         }
       } catch (SecurityException e) {
-        report("Autorización denegada");
+        report("Authorization denied");
         throw e;
       } catch (CompletionException
           | java.net.http.HttpTimeoutException
           | UnknownHostException
           | java.net.SocketException e) {
-        System.err.println("Conexión interrumpida. Reintentando.");
+        System.err.println("Connection lost. Retrying.");
       } catch (IOException e) {
         if (e instanceof FileSystemException
             || Files.exists(index.journal)
             || e.getMessage() != null
                 && e.getMessage()
                     .matches(
-                        ".*(marcador|MiB|simbólico|Colisión|enlace|archivo"
-                            + " especial|mayúsculas|dañada).*")) {
-          report("Detenido: revisar carpeta y espacio");
+                        ".*(marker|MiB|Symbolic|collision|special"
+                            + " file|Uppercase|corrupt).*")) {
+          report("Stopped: check folder and disk space");
           throw e;
         }
-        System.err.println("Error de E/S: " + e.getMessage());
+        System.err.println("I/O error: " + e.getMessage());
       } finally {
         if (socket != null) {
           socket.abort();
@@ -325,11 +328,11 @@ final class Agent {
         active.clear();
         inbox.clear();
       }
-      if (paused) {
+      if (paused || stopped) {
         delay = 1;
         continue;
       }
-      report("Desconectado");
+      report("Disconnected");
       // Sincronizar ahora salta la espera del reintento.
       delay = nap(delay * 1000L) ? 1 : Math.min(delay * 2, 30);
     }
@@ -341,7 +344,7 @@ final class Agent {
 
   void send(String peer, Header head, byte[] data) throws Exception {
     byte[] meta = JSON.writeValueAsBytes(head);
-    if (meta.length > 48000) throw new IOException("Índice demasiado grande");
+    if (meta.length > 48000) throw new IOException("Index too large");
     byte[] plain =
         ByteBuffer.allocate(4 + meta.length + data.length)
             .putInt(meta.length)
@@ -437,7 +440,7 @@ final class Agent {
       oversized.put(r.path, r.digest);
       active.remove(r);
       pending.remove(r);
-      System.err.println("Omitido por límite local: " + r.path);
+      System.err.println("Skipped by local size limit: " + r.path);
       pump();
       return;
     }
@@ -450,7 +453,7 @@ final class Agent {
     if (done) {
       active.remove(r);
       pending.remove(r);
-      System.out.println("Recibido: " + r.path + " (" + h.size + " bytes)");
+      System.out.println("Received: " + r.path + " (" + h.size + " bytes)");
       accept(peer, t.entry);
     } else requestWindow(r, t);
     pump();
@@ -489,7 +492,7 @@ final class Agent {
       var part = index.content.new Download(r.digest);
       if (part.offset() > 0) {
         resumedBytes += part.offset();
-        System.out.println("Reanudando " + r.path + " desde byte " + part.offset());
+        System.out.println("Resuming " + r.path + " from byte " + part.offset());
       }
       var t = new Transfer(e, part);
       active.put(r, t);

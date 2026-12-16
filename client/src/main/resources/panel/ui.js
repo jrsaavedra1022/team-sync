@@ -16,7 +16,7 @@ async function api(path, body) {
   return data;
 }
 function problem(e) {
-  el('error').textContent = e instanceof TypeError ? 'Sin conexión al cliente. Revisa la terminal.' : e.message;
+  el('error').textContent = e instanceof TypeError ? 'Cannot reach the client. Check the terminal.' : e.message;
   el('error').hidden = false;
 }
 let initialized = false, isPaused = false;
@@ -29,7 +29,7 @@ async function control(action) {
 async function refresh() {
   const {device, status, retention, limit, paused} = await api('status');
   isPaused = !!paused;
-  el('pause').textContent = isPaused ? 'Reanudar' : 'Pausar';
+  el('pause').textContent = isPaused ? 'Resume' : 'Pause';
   el('syncnow').disabled = isPaused;
   if (!initialized) {
     for (const [field, value] of Object.entries(retention)) el('policy').elements[field].value = value;
@@ -38,19 +38,19 @@ async function refresh() {
   el('setup').hidden = !!device;
   el('connected').hidden = !device;
   el('settings').hidden = false;
-  el('capacity').textContent = 'Límite por archivo · ' + limit + ' MiB';
+  el('capacity').textContent = 'File size limit · ' + limit + ' MiB';
   if (!device) return;
   el('device').textContent = device.name;
   el('folder').textContent = device.root;
   el('endpoint').textContent = device.server;
   el('fingerprint').textContent = device.id;
-  el('state').textContent = status?.state || 'Conectando…';
+  el('state').textContent = status?.state || 'Connecting…';
   if (!status) return;
-  el('stats').textContent = status.files + ' archivos · ' + status.onlinePeers + ' pares · ' +
-    status.pendingRequests + ' pendientes · ' + (status.reclaimedBytes / 1048576).toFixed(1) + ' MiB liberados';
+  el('stats').textContent = status.files + ' files · ' + status.onlinePeers + ' peers · ' +
+    status.pendingRequests + ' pending · ' + (status.reclaimedBytes / 1048576).toFixed(1) + ' MiB freed';
   const rows = status.transfers.map(t => t.path + ' · ' + t.bytes + ' / ' + (t.totalBytes < 0 ? '?' : t.totalBytes) + ' bytes');
-  for (const file of status.conflicts) rows.push('Conflicto · ' + file);
-  for (const file of [...status.skippedLocal, ...status.skippedRemote]) rows.push('Fuera del límite · ' + file);
+  for (const file of status.conflicts) rows.push('Conflict · ' + file);
+  for (const file of [...status.skippedLocal, ...status.skippedRemote]) rows.push('Over the limit · ' + file);
   el('activity').replaceChildren(...rows.map(text => Object.assign(document.createElement('p'), {textContent:text})));
 }
 for (const id of ['join','policy']) {
@@ -69,7 +69,7 @@ for (const id of ['join','policy']) {
       } else {
         for (const k of Object.keys(body)) body[k] = Number(body[k]);
         await api('retention',body);
-        el('notice').textContent = 'Ajustes guardados';
+        el('notice').textContent = 'Settings saved';
       }
       await refresh();
     } catch(e) { problem(e); } finally { button.disabled = false; }

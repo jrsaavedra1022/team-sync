@@ -20,7 +20,7 @@ record Retention(int partialHours, int cacheHours, int intervalMinutes) {
         || cacheHours > 87600
         || intervalMinutes < 1
         || intervalMinutes > 1440)
-      throw new IllegalArgumentException("Revisa las horas de conservación y el intervalo.");
+      throw new IllegalArgumentException("Check the retention hours and interval.");
   }
 
   static Retention load(Path file) throws IOException {

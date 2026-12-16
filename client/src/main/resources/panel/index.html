@@ -1,46 +1,46 @@
 <!doctype html>
-<html lang="es">
+<html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Team Sync · Este equipo</title>
+<title>Team Sync · This device</title>
 <link rel="stylesheet" href="/ui.css">
 <script defer src="/ui.js"></script>
-<header><nav><strong><span>⇄</span> Team Sync</strong><small>Panel local</small></nav></header>
+<header><nav><strong><span>⇄</span> Team Sync</strong><small>Local panel</small></nav></header>
 <main>
   <p id="error" role="alert" hidden></p>
   <section id="setup" hidden>
-    <h1>Conecta este equipo</h1>
-    <p>Usa el usuario y la contraseña que te dio el administrador, o un código de invitación, y elige una carpeta para el grupo.</p>
+    <h1>Connect this device</h1>
+    <p>Use the username and password from your administrator, or an invitation code, and choose a folder for the group.</p>
     <form id="join">
-      <label>Servidor<input type="url" name="server" required placeholder="https://sync.example.org"></label>
-      <label>Nombre del equipo<input name="name" required maxlength="48" placeholder="Portátil de Ana"></label>
-      <label>Ruta absoluta de la carpeta<input name="folder" required placeholder="C:\Equipo o /Users/ana/Equipo"></label>
-      <label>Usuario<input name="user" autocomplete="username" maxlength="64" placeholder="ana"></label>
-      <label>Contraseña<input type="password" autocomplete="current-password" name="password" maxlength="256"></label>
-      <label>O código de invitación (si no tienes usuario)<input type="password" autocomplete="off" name="code" maxlength="32"></label>
-      <label class="check"><input type="checkbox" name="consent" required>Compartir los archivos de esta carpeta en ambos sentidos. Los cambios y borrados también se propagan.</label>
-      <button>Vincular equipo</button>
+      <label>Server<input type="url" name="server" required placeholder="https://sync.example.org"></label>
+      <label>Device name<input name="name" required maxlength="48" placeholder="Ana's laptop"></label>
+      <label>Absolute folder path<input name="folder" required placeholder="C:\Team or /Users/ana/Team"></label>
+      <label>Username<input name="user" autocomplete="username" maxlength="64" placeholder="ana"></label>
+      <label>Password<input type="password" autocomplete="current-password" name="password" maxlength="256"></label>
+      <label>Or invitation code (if you have no username)<input type="password" autocomplete="off" name="code" maxlength="32"></label>
+      <label class="check"><input type="checkbox" name="consent" required>Share the files in this folder both ways. Changes and deletions are propagated too.</label>
+      <button>Link device</button>
     </form>
   </section>
   <section hidden id="connected">
     <small id="state"></small><h1 id="device"></h1>
     <p id="folder"></p><p id="endpoint"></p>
     <div id="stats"></div>
-    <p><button id="pause" type="button">Pausar</button> <button id="syncnow" type="button">Sincronizar ahora</button></p>
-    <h2>Huella del equipo</h2>
+    <p><button id="pause" type="button">Pause</button> <button id="syncnow" type="button">Sync now</button></p>
+    <h2>Device fingerprint</h2>
     <code id="fingerprint"></code>
-    <p>Compara esta huella con el administrador antes de aprobar el equipo.</p>
+    <p>Compare this fingerprint with the administrator before the device is approved.</p>
     <div id="activity"></div>
   </section>
   <aside hidden id="settings">
-    <h2>Limpieza automática</h2>
-    <p>Solo afecta al almacenamiento privado de este equipo.</p>
+    <h2>Automatic cleanup</h2>
+    <p>Only affects the private storage on this device.</p>
     <form id="policy">
-      <label>Descargas inactivas (horas)<input name="partialHours" type="number" min="0" max="87600" required></label>
-      <label>Caché sin uso (horas)<input name="cacheHours" type="number" min="0" max="87600" required></label>
-      <label>Revisar cada (minutos)<input name="intervalMinutes" type="number" min="1" max="1440" required></label>
-      <p>Usa 0 horas para conservar una categoría. Los parciales eliminados se descargarán desde cero.</p>
-      <button>Guardar ajustes</button>
+      <label>Stale downloads (hours)<input name="partialHours" type="number" min="0" max="87600" required></label>
+      <label>Unused cache (hours)<input name="cacheHours" type="number" min="0" max="87600" required></label>
+      <label>Clean every (minutes)<input name="intervalMinutes" type="number" min="1" max="1440" required></label>
+      <p>Use 0 hours to keep a category. Removed partial files are downloaded again from scratch.</p>
+      <button>Save settings</button>
       <output id="notice"></output>
     </form>
     <p id="capacity"></p>

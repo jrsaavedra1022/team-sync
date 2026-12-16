@@ -1,19 +1,23 @@
 package sync;
 
 import java.awt.*;
+import java.awt.event.*;
 import java.awt.geom.*;
 import java.awt.image.BufferedImage;
-import java.net.URI;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import javax.swing.JDialog;
+import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 
 /**
- * Icono en la bandeja del sistema, junto al reloj. Muestra el estado con un color, gira mientras
- * transfiere y permite abrir el panel, pausar, reanudar y sincronizar ahora.
+ * Icono en la bandeja del sistema, junto al reloj. Muestra el estado con un color y gira mientras
+ * transfiere. Al pulsarlo abre la ventana para registrarse, conectar y desconectar.
  */
-final class Tray implements AutoCloseable {
+final class Tray implements AutoCloseable, Popup.Host {
   enum Mood {
-    OK(new Color(0x2E9E5B)),
-    BUSY(new Color(0x2F7DE1)),
+    OK(Popup.BLUE),
+    BUSY(Popup.BLUE),
     WAIT(new Color(0xE0A100)),
     OFF(new Color(0x7A7F87)),
     BAD(new Color(0xD64545));
@@ -26,110 +30,228 @@ final class Tray implements AutoCloseable {
   }
 
   private final SystemTray tray = SystemTray.getSystemTray();
+  /** Se completa al registrarse desde la ventana, o al arrancar si ya había perfil. */
+  volatile CompletableFuture<Client.Profile> ready;
+
+  /** Cambio de configuración pendiente. Devuelve el perfil a usar, o null si hay que registrarse. */
+  private volatile Callable<Client.Profile> change;
+
   private final TrayIcon icon;
-  private final String panel;
-  private final MenuItem status = new MenuItem("Sin configurar");
-  private final MenuItem toggle = new MenuItem("Pausar sincronización");
-  private final MenuItem now = new MenuItem("Sincronizar ahora");
+  private final JDialog window = new JDialog((Frame) null, "Team Sync");
+  private final Popup popup;
+  private final MenuItem status = new MenuItem("Not set up");
+  private final MenuItem toggle = new MenuItem("Disconnect");
+  private final MenuItem now = new MenuItem("Sync now");
   private final Timer timer;
   private volatile Agent agent;
   private Mood shown;
   private int frame = -1;
+  private long hiddenAt;
 
   /** Devuelve null, con un aviso, si el sistema no tiene bandeja. */
-  static Tray create(String panelUrl) {
+  static Tray create(CompletableFuture<Client.Profile> ready) {
     try {
-      if (!GraphicsEnvironment.isHeadless() && SystemTray.isSupported())
-        return new Tray(panelUrl);
-      System.out.println("Sin bandeja del sistema disponible. Usa el panel local.");
+      if (!GraphicsEnvironment.isHeadless() && SystemTray.isSupported()) return new Tray(ready);
+      System.out.println("No system tray available. Use the local panel.");
       return null;
     } catch (AWTException | RuntimeException | Error e) {
       // Sin pantalla, AWT puede lanzar un AWTError en lugar de devolver false.
-      System.out.println("No se pudo crear el icono de bandeja. Usa el panel local.");
+      System.out.println("Could not create the tray icon. Use the local panel.");
       return null;
     }
   }
 
-  private Tray(String panelUrl) throws AWTException {
-    panel = panelUrl;
-    var open = new MenuItem("Abrir panel");
-    var quit = new MenuItem("Salir");
+  private Tray(CompletableFuture<Client.Profile> ready) throws AWTException {
+    this.ready = ready;
+    popup = new Popup(this, ready.getNow(null));
+    popup.toggle.addActionListener(e -> connect());
+    window.setUndecorated(true);
+    window.setAlwaysOnTop(true);
+    window.setContentPane(popup);
+    window.pack();
+    window.addWindowFocusListener(
+        new WindowAdapter() {
+          @Override
+          public void windowLostFocus(WindowEvent e) {
+            // Durante el registro se mantiene abierta para poder copiar datos de otra aplicación.
+            if (agent != null && popup.showingMain()) hide();
+          }
+        });
+    var open = new MenuItem("Open");
+    var quit = new MenuItem("Quit");
     status.setEnabled(false);
     toggle.setEnabled(false);
     now.setEnabled(false);
-    open.addActionListener(e -> open());
+    open.addActionListener(e -> show());
     now.addActionListener(e -> syncNow());
-    toggle.addActionListener(
-        e -> {
-          var a = agent;
-          if (a != null) a.paused = !a.paused;
-        });
-    quit.addActionListener(
-        e -> {
-          close();
-          System.exit(0);
-        });
+    toggle.addActionListener(e -> connect());
+    quit.addActionListener(e -> quit());
     var menu = new PopupMenu();
     menu.add(status);
     menu.addSeparator();
-    menu.add(now);
     menu.add(toggle);
+    menu.add(now);
     menu.add(open);
     menu.addSeparator();
     menu.add(quit);
     icon = new TrayIcon(image(Mood.WAIT.color, 64, 0), "Team Sync", menu);
     icon.setImageAutoSize(true);
-    // Doble clic en Windows, clic en otros sistemas: sincronizar ahora.
-    icon.addActionListener(e -> syncNow());
+    icon.addMouseListener(
+        new MouseAdapter() {
+          @Override
+          public void mouseClicked(MouseEvent e) {
+            if (e.getButton() != MouseEvent.BUTTON1) return;
+            // El propio clic quita el foco a la ventana: no la reabras justo después.
+            if (window.isVisible()) hide();
+            else if (System.currentTimeMillis() - hiddenAt > 300) show();
+          }
+        });
     tray.add(icon);
     timer = new Timer(250, e -> refresh());
     timer.start();
+    // Sin perfil, la ventana de acceso aparece al arrancar.
+    if (!ready.isDone()) SwingUtilities.invokeLater(this::show);
   }
 
   void attach(Agent a) {
     agent = a;
   }
 
-  private void syncNow() {
+  private void connect() {
     var a = agent;
-    if (a == null) open();
-    else if (!a.paused) a.syncNow = true;
+    if (a != null) a.paused = !a.paused;
+    refresh();
   }
 
-  private void open() {
+  @Override
+  public void enrolled(Client.Profile profile) {
+    ready.complete(profile);
+  }
+
+  @Override
+  public void save(Client.Profile updated) {
+    apply(
+        () -> {
+          Client.save(Client.CONFIG, Client.JSON.writeValueAsBytes(updated));
+          return updated;
+        });
+  }
+
+  @Override
+  public void unlink(Client.Profile profile) {
+    apply(
+        () -> {
+          Client.unlink(profile);
+          return null;
+        });
+  }
+
+  private void apply(Callable<Client.Profile> next) {
+    var a = agent;
+    if (a == null) return;
+    change = next;
+    a.stopped = true;
+  }
+
+  /** Lo llama el hilo del agente cuando este ya se ha detenido. */
+  void applyChange() {
+    var previous = ready.getNow(null);
+    Client.Profile next;
     try {
-      if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
-        Desktop.getDesktop().browse(URI.create(panel));
-        return;
-      }
-    } catch (Exception ignored) {
+      next = change.call();
+    } catch (Exception e) {
+      System.err.println("Changes were not saved: " + e.getMessage());
+      next = previous;
     }
-    System.out.println("Abre el panel local: " + panel);
+    var future = new CompletableFuture<Client.Profile>();
+    if (next != null) future.complete(next);
+    agent = null;
+    ready = future;
+    var result = next;
+    SwingUtilities.invokeLater(
+        () -> {
+          popup.changed(result, previous);
+          if (result == null) show();
+        });
+  }
+
+  @Override
+  public void syncNow() {
+    var a = agent;
+    if (a != null && !a.paused) a.syncNow = true;
+  }
+
+  /** Muestra la ventana en la esquina del área útil, junto a la bandeja. */
+  private void show() {
+    window.pack();
+    place();
+    refresh();
+    window.setVisible(true);
+    window.toFront();
+    window.requestFocus();
+  }
+
+  @Override
+  public void resized() {
+    if (!window.isVisible()) return;
+    window.pack();
+    place();
+  }
+
+  /** Ancla la ventana a la esquina, también cuando cambia de alto. */
+  private void place() {
+    var config = window.getGraphicsConfiguration();
+    var bounds = config.getBounds();
+    var insets = Toolkit.getDefaultToolkit().getScreenInsets(config);
+    int x = bounds.x + bounds.width - insets.right - window.getWidth() - 8;
+    // En macOS la barra de menú está arriba.
+    int y =
+        insets.top > insets.bottom
+            ? bounds.y + insets.top + 8
+            : bounds.y + bounds.height - insets.bottom - window.getHeight() - 8;
+    window.setLocation(x, y);
+  }
+
+  @Override
+  public void hide() {
+    if (!window.isVisible()) return;
+    hiddenAt = System.currentTimeMillis();
+    window.setVisible(false);
+  }
+
+  @Override
+  public void quit() {
+    close();
+    System.exit(0);
   }
 
   static Mood mood(boolean attached, boolean paused, String state, int busy) {
     if (!attached) return Mood.WAIT;
     if (paused) return Mood.OFF;
-    if (state.startsWith("Autorización")
-        || state.startsWith("Detenido")
-        || state.equals("Desconectado")) return Mood.BAD;
-    if (state.startsWith("Pendiente") || state.startsWith("Esperando")) return Mood.WAIT;
+    if (state.startsWith("Authorization")
+        || state.startsWith("Stopped")
+        || state.equals("Disconnected")) return Mood.BAD;
+    if (state.startsWith("Pending") || state.startsWith("Waiting")) return Mood.WAIT;
     return busy > 0 ? Mood.BUSY : Mood.OK;
   }
 
   private void refresh() {
     var a = agent;
-    String state = a == null ? "Sin configurar: abre el panel" : a.state;
+    String state = a == null ? "" : a.state;
     boolean paused = a != null && a.paused;
     Mood mood = mood(a != null, paused, state, a == null ? 0 : a.busy);
     if (mood == Mood.BUSY) frame = (frame + 1) % 12;
     else if (frame != 0 || shown != mood) frame = 0;
-    var text = paused ? "Pausado" : state.isEmpty() ? "Conectando…" : state;
+    var text =
+        a == null
+            ? (ready.isDone() ? "Connecting…" : "Not set up")
+            : paused ? "Disconnected" : state.isEmpty() ? "Connecting…" : state;
     status.setLabel(text);
-    toggle.setLabel(paused ? "Reanudar sincronización" : "Pausar sincronización");
+    toggle.setLabel(paused ? "Connect" : "Disconnect");
     toggle.setEnabled(a != null);
     now.setEnabled(a != null && !paused);
     icon.setToolTip("Team Sync · " + text);
+    popup.update(a != null, paused, state, a == null ? 0 : a.busy);
     if (mood != Mood.BUSY && mood == shown) return;
     shown = mood;
     icon.setImage(image(mood.color, 64, Math.toRadians(frame * 30)));
@@ -171,5 +293,6 @@ final class Tray implements AutoCloseable {
   public void close() {
     if (timer != null) timer.stop();
     tray.remove(icon);
+    window.dispose();
   }
 }

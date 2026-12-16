@@ -1,8 +1,10 @@
 # Límite por archivo y recuperación
 
-El valor predeterminado es **100 MiB** (104 857 600 bytes). Un archivo de exactamente ese tamaño ocupa 400 bloques de 256 KiB. La cifra se aplica a cada archivo en cada cliente, no a la suma de una carpeta. El tamaño del bloque forma parte del protocolo y no cambia al subir el máximo.
+El valor predeterminado es **500 MiB** (524 288 000 bytes). Un archivo de exactamente ese tamaño ocupa 2000 bloques de 256 KiB. La cifra se aplica a cada archivo en cada cliente, no a la suma de una carpeta. El tamaño del bloque forma parte del protocolo y no cambia al subir el máximo.
 
 ## Configurar en un cliente
+
+Con el icono de bandeja, abre la ruedita y **Advanced**. El valor guardado queda en `settings.json` del perfil y tiene prioridad sobre las variables de arranque. Ahí mismo se cambian la revisión completa de la carpeta y la limpieza automática.
 
 Con el agente detenido, usa una de estas variantes desde la carpeta de los JAR. No se necesita repetir el registro. Ejemplo para 250 MiB:
 
@@ -25,7 +27,7 @@ $env:SYNC_MAX_FILE_MIB = "250"
 java -jar sync-client.jar run
 ```
 
-Se permiten enteros del 1 al 4096. La propiedad JVM tiene prioridad sobre la variable de entorno. Ambas se leen al arrancar. En un servicio, guarda la variable en su configuración para que persista en el siguiente arranque. Si no se proporciona ninguna se aplican 100 MiB. Un valor inválido impide iniciar el cliente. El relé no necesita conocer el límite ni tener espacio para toda la transferencia.
+Se permiten enteros del 1 al 4096. La propiedad JVM tiene prioridad sobre la variable de entorno. Ambas se leen al arrancar. En un servicio, guarda la variable en su configuración para que persista en el siguiente arranque. Si no se proporciona ninguna se aplican 500 MiB. Un valor inválido impide iniciar el cliente. El relé no necesita conocer el límite ni tener espacio para toda la transferencia.
 
 Para enviar 250 MiB configura al menos ese valor en ambos equipos. Si el emisor omite un archivo sobre el máximo, no anuncia esa versión. Si el receptor tiene un límite inferior, puede recibir la primera trama con el tamaño total y rechazar la descarga sin publicar el contenido. Un archivo omitido no ordena eliminar la copia anterior en los otros participantes.
 

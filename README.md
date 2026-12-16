@@ -106,7 +106,7 @@ Quien tiene una contraseña válida entra en el grupo sin aprobación por huella
 | --- | --- | --- |
 | SYNC_CLIENT_HOME | ~/.sync-client | Perfil privado, una carpeta por perfil |
 | SYNC_UI_PORT | 0 | Puerto local automático del panel |
-| SYNC_MAX_FILE_MIB | 100 | Límite por archivo en ambos extremos, de 1 a 4096 |
+| SYNC_MAX_FILE_MIB | 500 | Límite por archivo en ambos extremos, de 1 a 4096 |
 | SYNC_PARTIAL_HOURS | 72 | Conservación de descargas inactivas |
 | SYNC_CACHE_HOURS | 24 | Antigüedad mínima para retirar objetos sin referencias |
 | SYNC_CLEANUP_MINUTES | 60 | Intervalo de limpieza, de 1 a 1440 |

@@ -12,6 +12,7 @@ import java.security.*;
 import java.security.spec.*;
 import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 import javax.crypto.*;
 import javax.crypto.spec.*;
 import org.springframework.boot.*;
@@ -36,10 +37,32 @@ public class Client {
   static final SecureRandom RNG = new SecureRandom();
   static final BufferedReader INPUT =
       new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
-  static final long FILE_LIMIT =
+  static final Path SETTINGS = HOME.resolve("settings.json");
+  static volatile long FILE_LIMIT =
       ContentStore.parseLimit(
           System.getProperty(
-              "sync.max-file-mib", System.getenv().getOrDefault("SYNC_MAX_FILE_MIB", "100")));
+              "sync.max-file-mib", System.getenv().getOrDefault("SYNC_MAX_FILE_MIB", "500")));
+  /** Cada cuántos segundos se relee la carpeta entera. Los avisos del sistema son inmediatos. */
+  static volatile int checkSeconds = 3600;
+
+  /** Ajustes guardados desde la ventana. Tienen prioridad sobre las variables de arranque. */
+  record Settings(int maxFileMiB, int checkSeconds) {
+    Settings {
+      if (maxFileMiB < 1 || maxFileMiB > 4096)
+        throw new IllegalArgumentException("Max size must be between 1 and 4096 MB.");
+      if (checkSeconds < 10 || checkSeconds > 3600)
+        throw new IllegalArgumentException("The check interval must be 10 to 3600 seconds.");
+    }
+
+    static Settings current() {
+      return new Settings((int) (FILE_LIMIT / ContentStore.MIB), Client.checkSeconds);
+    }
+
+    void use() {
+      FILE_LIMIT = maxFileMiB * ContentStore.MIB;
+      Client.checkSeconds = checkSeconds;
+    }
+  }
 
   record Profile(
       String server, String name, String root, String token, String publicKey, String secret) {
@@ -98,7 +121,7 @@ public class Client {
         || !("https".equals(u.getScheme())
             || "http".equals(u.getScheme())
                 && Set.of("localhost", "127.0.0.1").contains(u.getHost())))
-      throw new IllegalArgumentException("Usa https:// o http://127.0.0.1 para pruebas locales");
+      throw new IllegalArgumentException("Use https://, or http://127.0.0.1 for local testing");
     return url.replaceAll("/+$", "");
   }
 
@@ -113,34 +136,34 @@ public class Client {
             request(p, "/v1/me").header("Authorization", "Bearer " + p.token).GET().build(),
             HttpResponse.BodyHandlers.ofByteArray());
     if (r.statusCode() == 401)
-      throw new SecurityException("Sin autorización. Comprueba si se retiró el equipo.");
-    if (r.statusCode() != 200) throw new IOException("Servidor HTTP " + r.statusCode());
+      throw new SecurityException("Not authorized. Check whether this device was removed.");
+    if (r.statusCode() != 200) throw new IOException("Server HTTP " + r.statusCode());
     var me = JSON.readValue(r.body(), Me.class);
-    if (!me.id.equals(p.id())) throw new SecurityException("Identidad inesperada");
+    if (!me.id.equals(p.id())) throw new SecurityException("Unexpected identity");
     return me;
   }
 
   static void join() throws Exception {
     if (Files.exists(CONFIG))
-      throw new IllegalStateException("Ya registrado. Usa run o elige otro SYNC_CLIENT_HOME");
-    String url = server(prompt("URL del servidor"));
-    String name = prompt("Nombre del equipo");
-    String folder = prompt("Carpeta dedicada para compartir");
+      throw new IllegalStateException("Already registered. Use run or choose another SYNC_CLIENT_HOME");
+    String url = server(prompt("Server URL"));
+    String name = prompt("Device name");
+    String folder = prompt("Dedicated folder to share");
     String code =
         System.console() == null
-            ? prompt("Código de invitación (Intro si usas usuario y contraseña)")
+            ? prompt("Invitation code (Enter if you use username and password)")
             : new String(
-                    System.console().readPassword("Código de invitación (Intro si usas usuario) > "))
+                    System.console().readPassword("Invitation code (Enter if you use a username) > "))
                 .trim();
     String user = null, password = null;
     if (code.isEmpty()) {
       code = null;
-      user = prompt("Usuario");
+      user = prompt("Username");
       password =
           System.console() == null
-              ? prompt("Contraseña")
-              : new String(System.console().readPassword("Contraseña > ")).trim();
-      if (user.isEmpty()) throw new IllegalArgumentException("Indica un usuario o un código.");
+              ? prompt("Password")
+              : new String(System.console().readPassword("Password > ")).trim();
+      if (user.isEmpty()) throw new IllegalArgumentException("Enter a username or a code.");
     }
     enroll(url, name, folder, code, user, password, false);
   }
@@ -154,10 +177,10 @@ public class Client {
       String password,
       boolean consent)
       throws Exception {
-    if (Files.exists(CONFIG)) throw new IllegalStateException("Perfil ya registrado.");
+    if (Files.exists(CONFIG)) throw new IllegalStateException("Profile already registered.");
     url = server(url);
     if (folder.isBlank() || !Path.of(folder).isAbsolute())
-      throw new IllegalArgumentException("Usa una ruta absoluta.");
+      throw new IllegalArgumentException("Use an absolute path.");
     Path dir = Path.of(folder).toAbsolutePath().normalize();
     Files.createDirectories(dir);
     dir = dir.toRealPath();
@@ -167,22 +190,22 @@ public class Client {
         || Files.exists(dir.resolve(".stfolder"))
         || Files.exists(dir.resolve(".sync-root")))
       throw new IllegalArgumentException(
-          "Usa otra carpeta, sin solaparla con perfiles o sincronizadores.");
+          "Choose another folder that does not overlap profiles or other sync tools.");
     try (var ls = Files.list(dir)) {
       if (ls.findAny().isPresent()
           && !consent
           && (code != null
               || user != null
-              || !"COMPARTIR"
-                  .equals(prompt("Se compartirá " + dir + ". Escribe COMPARTIR para aceptar"))))
+              || !"SHARE"
+                  .equals(prompt("This folder will be shared: " + dir + ". Type SHARE to accept"))))
         throw new IllegalArgumentException(
-            "La carpeta contiene datos. Confirma que quieres compartirlos.");
+            "The folder is not empty. Confirm that you want to share its files.");
     }
     if (code == null && user == null)
       code =
           System.console() == null
-              ? prompt("Código de invitación")
-              : new String(System.console().readPassword("Código de invitación > ")).trim();
+              ? prompt("Invitation code")
+              : new String(System.console().readPassword("Invitation code > ")).trim();
     var kp = KeyPairGenerator.getInstance("X25519").generateKeyPair();
     var p =
         new Profile(
@@ -208,11 +231,11 @@ public class Client {
     var res = HTTP.send(req, HttpResponse.BodyHandlers.ofByteArray());
     if (res.statusCode() != 200)
       throw new IOException(
-          "Alta rechazada HTTP "
+          "Registration rejected HTTP "
               + res.statusCode()
               + (user != null
-                  ? " (usuario o contraseña incorrectos, nombre inválido o demasiados intentos)"
-                  : " (código inválido, expirado o nombre duplicado)"));
+                  ? " (wrong username or password, invalid name or too many attempts)"
+                  : " (invalid or expired code, or duplicate name)"));
     var answer = JSON.readTree(res.body());
     // Con usuario y contraseña el servidor firma el token. Con invitación se usa el propio.
     boolean issued = answer.hasNonNull("token");
@@ -221,20 +244,20 @@ public class Client {
     save(CONFIG, JSON.writeValueAsBytes(p));
     save(dir.resolve(".sync-root"), p.id().getBytes(StandardCharsets.UTF_8));
     System.out.println(
-        "Grupo: "
+        "Group: "
             + answer.get("group").asText()
-            + "\nHuella: "
+            + "\nFingerprint: "
             + p.id()
             + (issued
-                ? "\nEquipo vinculado. Inicia el cliente con run."
-                : "\nPendiente de aprobación. Inicia el cliente con run."));
+                ? "\nDevice linked. Start the client with run."
+                : "\nPending approval. Start the client with run."));
     return p;
   }
 
   // Clave por dirección y grupo. HKDF-SHA256 con salt de ceros y contexto de protocolo.
   static SecretKeySpec key(Profile p, Peer peer, String group, boolean sending) throws Exception {
     if (!hash(peer.publicKey.getBytes(StandardCharsets.UTF_8)).equals(peer.id)
-        || peer.id.equals(p.id())) throw new SecurityException("Identidad de par inválida");
+        || peer.id.equals(p.id())) throw new SecurityException("Invalid peer identity");
     var kf = KeyFactory.getInstance("X25519");
     var b = Base64.getDecoder();
     var ka = KeyAgreement.getInstance("X25519");
@@ -250,9 +273,51 @@ public class Client {
     return new SecretKeySpec(m.doFinal(new byte[] {1}), "AES");
   }
 
+  /** Ejecuta el agente del icono. Un error lo deja desconectado en lugar de cerrar el programa. */
+  private static void serve(Tray tray) throws Exception {
+    boolean paused = false;
+    while (true) {
+      var a = new Agent(tray.ready.get());
+      a.paused = paused;
+      agent = a;
+      tray.attach(a);
+      try {
+        a.run();
+      } catch (Exception e) {
+        System.err.println("Sync stopped: " + e.getMessage());
+        a.paused = true;
+        while (a.paused && !a.stopped) Thread.sleep(300);
+        paused = false;
+      }
+      a.index.watcher.close();
+      if (a.stopped) {
+        paused = a.paused;
+        tray.applyChange();
+      }
+    }
+  }
+
+  /**
+   * Desvincula el equipo para registrarlo con otra cuenta o carpeta. Los archivos compartidos se
+   * quedan donde están y el estado del perfil se aparta en lugar de borrarse.
+   */
+  static void unlink(Profile p) throws IOException {
+    var backup = HOME.resolve("anterior-" + System.currentTimeMillis());
+    Files.createDirectories(backup);
+    for (var item :
+        List.of(
+            "client.json", "index", "objects", "partial", "pending.json", "conflicts",
+            "status.json", "account")) {
+      var from = HOME.resolve(item);
+      if (Files.exists(from)) Files.move(from, backup.resolve(item));
+    }
+    var marker = Path.of(p.root()).resolve(".sync-root");
+    if (Files.exists(marker) && Files.readString(marker).equals(p.id())) Files.delete(marker);
+  }
+
   public static void main(String[] args) throws Exception {
     if (args.length > 0 && args[0].equals("help")) {
-      System.out.println("tray | web | join | run | status | resolve <ruta-relativa>");
+      System.out.println("tray | web | join | run | status | resolve <relative-path>");
       return;
     }
     if (args.length > 0 && args[0].equals("tray")) {
@@ -267,7 +332,7 @@ public class Client {
     String action = args.length == 0 ? "web" : args[0];
     if (action.equals("status")) {
       Profile p = JSON.readValue(CONFIG.toFile(), Profile.class);
-      System.out.println("Huella: " + p.id() + "\nCarpeta: " + p.root);
+      System.out.println("Fingerprint: " + p.id() + "\nFolder: " + p.root);
       if (Files.exists(HOME.resolve("status.json")))
         System.out.println(Files.readString(HOME.resolve("status.json")));
       System.out.println(JSON.writerWithDefaultPrettyPrinter().writeValueAsString(me(p)));
@@ -277,21 +342,31 @@ public class Client {
             FileChannel.open(
                 HOME.resolve(".lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
         var lock = channel.tryLock()) {
-      if (lock == null) throw new IllegalStateException("Este perfil ya está activo");
+      if (lock == null) throw new IllegalStateException("This profile is already running");
       if (action.equals("join")) {
         join();
         return;
       }
       retention = Retention.load(POLICY);
+      if (Files.exists(SETTINGS)) JSON.readValue(SETTINGS.toFile(), Settings.class).use();
       if (action.equals("web") || action.equals("tray")) {
-        try (var ctx = SpringApplication.run(Client.class, args);
-            var ui = new Dashboard()) {
-          ui.start();
-          // Con "tray", un icono junto al reloj. Sin bandeja disponible sigue como "web".
-          try (var tray = action.equals("tray") ? Tray.create(ui.url()) : null) {
+        try (var ctx = SpringApplication.run(Client.class, args)) {
+          // Con "tray" todo se hace en la ventana del icono. Sin bandeja sigue como "web".
+          if (action.equals("tray")) {
+            var ready = new CompletableFuture<Profile>();
+            if (Files.exists(CONFIG))
+              ready.complete(JSON.readValue(CONFIG.toFile(), Profile.class));
+            try (var tray = Tray.create(ready)) {
+              if (tray != null) {
+                serve(tray);
+                return;
+              }
+            }
+          }
+          try (var ui = new Dashboard()) {
+            ui.start();
             var a = new Agent(ui.ready.get());
             agent = a;
-            if (tray != null) tray.attach(a);
             a.run();
           }
         }
@@ -302,7 +377,7 @@ public class Client {
         new Index(p).resolve(args[1]);
         return;
       }
-      if (!action.equals("run")) throw new IllegalArgumentException("Usa help");
+      if (!action.equals("run")) throw new IllegalArgumentException("Use help");
       try (var ctx = SpringApplication.run(Client.class, args)) {
         new Agent(p).run();
       }

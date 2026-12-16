@@ -260,7 +260,7 @@ with tempfile.TemporaryDirectory() as folder:
                 assert hashlib.file_digest(inp, "sha256").hexdigest() == digest
             assert not part.exists() and not part.with_suffix(".sha256").exists()
             offsets = re.findall(
-                r"Reanudando .* desde byte (\d+)", (root / "B.log").read_text()
+                r"Resuming .* from byte (\d+)", (root / "B.log").read_text()
             )
             assert offsets and int(offsets[0]) == stored, offsets
             status = lambda: json.loads((root / "B/status.json").read_text())

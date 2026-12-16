@@ -88,10 +88,10 @@ with tempfile.TemporaryDirectory() as folder:
         assert not (home / "registry.json").exists()
 
         bad = join("X", "ana", "equivocada-123456")
-        assert bad.returncode != 0 and "rechazada" in bad.stdout + bad.stderr, "contraseña mala aceptada"
+        assert bad.returncode != 0 and "rejected" in bad.stdout + bad.stderr, "contraseña mala aceptada"
         for i, who, pw in (("A", "ana", "clave-ana-123456"), ("B", "luis", "clave-luis-123456")):
             out = join(i, who, pw)
-            assert out.returncode == 0 and "vinculado" in out.stdout, out.stdout + out.stderr
+            assert out.returncode == 0 and "linked" in out.stdout, out.stdout + out.stderr
         a, b = run("A", "web"), run("B")
         wait(lambda: has(root / "A.log", "http://127.0.0.1:"), 30, "el panel de A no arrancó")
         panel, panel_key = re.search(r"(http://127\.0\.0\.1:\d+)/#(\S+)", (root / "A.log").read_text()).groups()
@@ -123,7 +123,7 @@ with tempfile.TemporaryDirectory() as folder:
 
         assert control("sync") == 200, "sincronizar ahora falló"
         assert control("pause") == 200
-        wait(lambda: panel_status().get("paused") and panel_status()["status"]["state"] == "Pausado", 15, "no quedó en pausa")
+        wait(lambda: panel_status().get("paused") and panel_status()["status"]["state"] == "Paused", 15, "no quedó en pausa")
         assert control("sync") == 400, "sincronizar ahora debe rechazarse en pausa"
         (root / "A/pausa.txt").write_text("pausa")
         time.sleep(8)

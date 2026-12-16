@@ -76,7 +76,7 @@ final class Index {
       String actual = readHash(checked(path));
       if (Objects.equals(actual, main(j.after))) commit(j.after, false);
       else if (!Objects.equals(actual, main(j.before)))
-        throw new IOException("Revisar cambio durante reinicio: " + path);
+        throw new IOException("Check a change made during restart: " + path);
       for (var v : j.after.heads) sequence = Math.max(sequence, v.clock().getOrDefault(id, 0L));
       Files.delete(journal);
     }
@@ -86,14 +86,14 @@ final class Index {
     if (!root.toRealPath().equals(root)
         || !Files.isRegularFile(root.resolve(".sync-root"), LinkOption.NOFOLLOW_LINKS)
         || !Files.readString(root.resolve(".sync-root")).equals(id))
-      throw new IOException("La carpeta o su marcador desapareció. Se detuvo la sincronización.");
+      throw new IOException("The folder or its marker disappeared. Sync stopped.");
   }
 
   void checkRoot() throws IOException {
     validateRoot();
     if (Files.getFileStore(root).getUsableSpace() < 128L * 1024 * 1024
         || Files.getFileStore(HOME).getUsableSpace() < 128L * 1024 * 1024)
-      throw new IOException("Quedan menos de 128 MiB libres. Sincronización detenida.");
+      throw new IOException("Less than 128 MiB free. Sync stopped.");
   }
 
   static boolean allowed(String s) {
@@ -112,19 +112,19 @@ final class Index {
   void alias(String name) throws IOException {
     String old = aliases.putIfAbsent(name.toLowerCase(Locale.ROOT), name);
     if (old != null && !old.equals(name))
-      throw new IOException("Conflicto entre mayúsculas y minúsculas: " + name);
+      throw new IOException("Uppercase/lowercase conflict: " + name);
   }
 
   Path checked(String name) throws IOException {
     if (name == null || name.length() > 1024 || !Normalizer.isNormalized(name, Normalizer.Form.NFC))
-      throw new IOException("Ruta inválida");
+      throw new IOException("Invalid path");
     Path path = root;
     for (String part : name.split("/", -1)) {
-      if (!allowed(part)) throw new IOException("Ruta no permitida");
+      if (!allowed(part)) throw new IOException("Path not allowed");
       path = path.resolve(part);
-      if (Files.isSymbolicLink(path)) throw new IOException("Enlace simbólico rechazado");
+      if (Files.isSymbolicLink(path)) throw new IOException("Symbolic link rejected");
     }
-    if (!path.normalize().startsWith(root)) throw new IOException("Ruta externa");
+    if (!path.normalize().startsWith(root)) throw new IOException("Path outside the folder");
     alias(name);
     return path;
   }
@@ -136,7 +136,7 @@ final class Index {
   String readHash(Path f) throws IOException {
     if (Files.notExists(f, LinkOption.NOFOLLOW_LINKS)) return null;
     if (!Files.isRegularFile(f, LinkOption.NOFOLLOW_LINKS))
-      throw new IOException("Archivo no regular");
+      throw new IOException("Not a regular file");
     return ContentStore.digest(f);
   }
 
@@ -154,7 +154,7 @@ final class Index {
   void archive(Entry e) throws IOException {
     var projection = view(e.heads);
     if (!projection.copies().isEmpty() || projection.deleteConflict()) {
-      System.out.println("CONFLICTO: " + e.path + " | copias en " + HOME.resolve("conflicts"));
+      System.out.println("CONFLICT: " + e.path + " | copies in " + HOME.resolve("conflicts"));
       for (var v : projection.copies()) {
         String h = v.sha256().orElseThrow();
         var out = HOME.resolve("conflicts").resolve(pathHash(e.path)).resolve(h);
@@ -167,9 +167,9 @@ final class Index {
     checkRoot();
     Entry e = entries.get(path);
     if (e == null || e.heads.size() < 2)
-      throw new IllegalArgumentException("No hay ramas pendientes");
+      throw new IllegalArgumentException("There are no pending branches");
     local(path, true);
-    System.out.println("Versión local elegida. Las copias de conflicto permanecen archivadas.");
+    System.out.println("Local version chosen. Conflict copies remain archived.");
   }
 
   void local(String path, boolean resolve) throws Exception {
@@ -179,7 +179,7 @@ final class Index {
     if (exists && Files.size(f) > FILE_LIMIT) {
       warnings.add(path);
       stamps.remove(path);
-      if (resolve) throw new IOException("Supera el límite configurado");
+      if (resolve) throw new IOException("Above the configured limit");
       return;
     }
     warnings.remove(path);
@@ -235,7 +235,7 @@ final class Index {
 
           public FileVisitResult visitFile(Path f, BasicFileAttributes a) throws IOException {
             if (!allowed(f.getFileName().toString())) return FileVisitResult.CONTINUE;
-            if (!a.isRegularFile()) throw new IOException("Enlace o archivo especial en carpeta");
+            if (!a.isRegularFile()) throw new IOException("Link or special file in the folder");
             String path =
                 Normalizer.normalize(
                     root.relativize(f).toString().replace(File.separatorChar, '/'),
@@ -246,9 +246,9 @@ final class Index {
                         a.lastModifiedTime().to(java.util.concurrent.TimeUnit.NANOSECONDS),
                         a.size(),
                         a.fileKey()))
-                != null) throw new IOException("Colisión Unicode");
+                != null) throw new IOException("Unicode collision");
             if (!Files.isSameFile(f, checked(path)))
-              throw new IOException("Ruta Unicode incompatible");
+              throw new IOException("Incompatible Unicode path");
             return FileVisitResult.CONTINUE;
           }
         });
@@ -277,11 +277,11 @@ final class Index {
     checkRoot();
     Path f = checked(path);
     if (incoming.heads.isEmpty() || incoming.heads.size() > 64)
-      throw new IOException("Demasiadas variantes");
+      throw new IOException("Too many variants");
     for (var v : incoming.heads)
       if (v.clock().size() > 64
           || v.clock().keySet().stream().anyMatch(k -> !k.matches("[a-f0-9]{64}"))
-          || v.clock().getOrDefault(id, 0L) > sequence) throw new IOException("Reloj inválido");
+          || v.clock().getOrDefault(id, 0L) > sequence) throw new IOException("Invalid clock");
     local(path, false);
     if (warnings.contains(path)) return Set.of();
     old = entries.get(path);
@@ -323,7 +323,7 @@ final class Index {
           return Set.of();
         }
       }
-      System.out.println("Aplicado: " + path);
+      System.out.println("Applied: " + path);
     }
     commit(next, true);
     Files.deleteIfExists(journal);
