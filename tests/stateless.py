@@ -3,10 +3,13 @@ vacío, límite de equipos por usuario y revocación en caliente. Solo Java ejec
 
 import hashlib
 import json
+import re
 import socket
 import subprocess as sp
 import tempfile
 import time
+import urllib.error as err
+import urllib.request as u
 from pathlib import Path
 
 from lab_env import lab_env
@@ -69,10 +72,10 @@ with tempfile.TemporaryDirectory() as folder:
         return sp.run(JAVA + [str(client), "join"], input=stdin, text=True, env=env,
                       capture_output=True, timeout=60)
 
-    def run(i):
+    def run(i, mode="run"):
         env = {**lab_env(), "SYNC_CLIENT_HOME": str(root / f"perfil-{i}")}
         log = root / (i + ".log")
-        p = sp.Popen(JAVA + [str(client), "run"], env=env, stdout=open(log, "w"), stderr=sp.STDOUT)
+        p = sp.Popen(JAVA + [str(client), mode], env=env, stdout=open(log, "w"), stderr=sp.STDOUT)
         procs.append(p)
         return p
 
@@ -89,7 +92,21 @@ with tempfile.TemporaryDirectory() as folder:
         for i, who, pw in (("A", "ana", "clave-ana-123456"), ("B", "luis", "clave-luis-123456")):
             out = join(i, who, pw)
             assert out.returncode == 0 and "vinculado" in out.stdout, out.stdout + out.stderr
-        a, b = run("A"), run("B")
+        a, b = run("A", "web"), run("B")
+        wait(lambda: has(root / "A.log", "http://127.0.0.1:"), 30, "el panel de A no arrancó")
+        panel, panel_key = re.search(r"(http://127\.0\.0\.1:\d+)/#(\S+)", (root / "A.log").read_text()).groups()
+
+        def control(action):
+            req = u.Request(f"{panel}/api/{action}", b"{}", method="POST", headers={
+                "Authorization": "Bearer " + panel_key, "Content-Type": "application/json"})
+            try:
+                return u.urlopen(req, timeout=10).status
+            except err.HTTPError as e:
+                return e.code
+
+        def panel_status():
+            req = u.Request(f"{panel}/api/status", headers={"Authorization": "Bearer " + panel_key})
+            return json.load(u.urlopen(req, timeout=10))
         (root / "A/uno.txt").write_text("uno")
         wait(lambda: has(root / "B/uno.txt", "uno"), 60, "A -> B")
         (root / "B/dos.txt").write_text("dos")
@@ -103,6 +120,20 @@ with tempfile.TemporaryDirectory() as folder:
         wait(lambda: has(root / "B/tres.txt", "tres"), 90, "sincronización tras reiniciar con disco vacío")
         assert a.poll() is None and b.poll() is None, "un cliente murió tras el reinicio"
         print("OK  reinicio con disco vacío sin repetir altas")
+
+        assert control("sync") == 200, "sincronizar ahora falló"
+        assert control("pause") == 200
+        wait(lambda: panel_status().get("paused") and panel_status()["status"]["state"] == "Pausado", 15, "no quedó en pausa")
+        assert control("sync") == 400, "sincronizar ahora debe rechazarse en pausa"
+        (root / "A/pausa.txt").write_text("pausa")
+        time.sleep(8)
+        assert not (root / "B/pausa.txt").exists(), "se sincronizó estando en pausa"
+        assert control("resume") == 200
+        wait(lambda: has(root / "B/pausa.txt", "pausa"), 60, "no se reanudó la sincronización")
+        (root / "A/ahora.txt").write_text("ahora")
+        assert control("sync") == 200
+        wait(lambda: has(root / "B/ahora.txt", "ahora"), 30, "sincronizar ahora no entregó el archivo")
+        print("OK  pausar, reanudar y sincronizar ahora desde el panel")
 
         out = join("A2", "ana", "clave-ana-123456")
         assert out.returncode == 0, out.stdout + out.stderr

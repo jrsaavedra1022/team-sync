@@ -19,9 +19,18 @@ function problem(e) {
   el('error').textContent = e instanceof TypeError ? 'Sin conexión al cliente. Revisa la terminal.' : e.message;
   el('error').hidden = false;
 }
-let initialized = false;
+let initialized = false, isPaused = false;
+el('pause').onclick = () => control(isPaused ? 'resume' : 'pause');
+el('syncnow').onclick = () => control('sync');
+async function control(action) {
+  el('error').hidden = true;
+  try { await api(action, {}); await refresh(); } catch(e) { problem(e); }
+}
 async function refresh() {
-  const {device, status, retention, limit} = await api('status');
+  const {device, status, retention, limit, paused} = await api('status');
+  isPaused = !!paused;
+  el('pause').textContent = isPaused ? 'Reanudar' : 'Pausar';
+  el('syncnow').disabled = isPaused;
   if (!initialized) {
     for (const [field, value] of Object.entries(retention)) el('policy').elements[field].value = value;
     initialized = true;

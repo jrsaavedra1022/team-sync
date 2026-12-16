@@ -30,6 +30,7 @@ public class Client {
   static final Path CONFIG = HOME.resolve("client.json");
   static final Path POLICY = HOME.resolve("retention.json");
   static volatile Retention retention;
+  static volatile Agent agent;
   static final HttpClient HTTP =
       HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(6)).build();
   static final SecureRandom RNG = new SecureRandom();
@@ -251,8 +252,13 @@ public class Client {
 
   public static void main(String[] args) throws Exception {
     if (args.length > 0 && args[0].equals("help")) {
-      System.out.println("web | join | run | status | resolve <ruta-relativa>");
+      System.out.println("tray | web | join | run | status | resolve <ruta-relativa>");
       return;
+    }
+    if (args.length > 0 && args[0].equals("tray")) {
+      // Spring pone java.awt.headless=true salvo que ya esté definido.
+      System.setProperty("java.awt.headless", "false");
+      System.setProperty("apple.awt.UIElement", "true");
     }
     Files.createDirectories(HOME);
     if (Files.getFileStore(HOME).supportsFileAttributeView("posix"))
@@ -277,11 +283,17 @@ public class Client {
         return;
       }
       retention = Retention.load(POLICY);
-      if (action.equals("web")) {
+      if (action.equals("web") || action.equals("tray")) {
         try (var ctx = SpringApplication.run(Client.class, args);
             var ui = new Dashboard()) {
           ui.start();
-          new Agent(ui.ready.get()).run();
+          // Con "tray", un icono junto al reloj. Sin bandeja disponible sigue como "web".
+          try (var tray = action.equals("tray") ? Tray.create(ui.url()) : null) {
+            var a = new Agent(ui.ready.get());
+            agent = a;
+            if (tray != null) tray.attach(a);
+            a.run();
+          }
         }
         return;
       }

@@ -25,6 +25,10 @@ final class Dashboard implements AutoCloseable {
     http.createContext("/", this::handle);
   }
 
+  String url() {
+    return "http://" + host + "/#" + key;
+  }
+
   void start() throws Exception {
     if (Files.exists(CONFIG)) ready.complete(JSON.readValue(CONFIG.toFile(), Profile.class));
     Files.deleteIfExists(HOME.resolve("status.json"));
@@ -103,6 +107,8 @@ final class Dashboard implements AutoCloseable {
         var result = new LinkedHashMap<String, Object>();
         result.put("retention", retention);
         result.put("limit", FILE_LIMIT / ContentStore.MIB);
+        var running = Client.agent;
+        result.put("paused", running != null && running.paused);
         if (p != null) {
           result.put(
               "device",
@@ -141,6 +147,17 @@ final class Dashboard implements AutoCloseable {
                   login ? f.user.trim() : null,
                   login ? f.password : null,
                   f.consent));
+        } else if (Set.of("/api/pause", "/api/resume", "/api/sync").contains(path)) {
+          var running = Client.agent;
+          if (running == null) throw new IllegalArgumentException("Este equipo aún no está vinculado.");
+          switch (path) {
+            case "/api/pause" -> running.paused = true;
+            case "/api/resume" -> running.paused = false;
+            default -> {
+              if (running.paused) throw new IllegalArgumentException("Reanuda la sincronización primero.");
+              running.syncNow = true;
+            }
+          }
         } else if (path.equals("/api/retention")) {
           Retention policy =
               JSON.readerFor(Retention.class)

@@ -41,6 +41,15 @@ Tu contraseña solo se usa en el alta. El cliente guarda el token que le entrega
 
 El administrador determina el grupo al emitir la invitación. Cada perfil sincroniza una carpeta y todos sus subdirectorios compatibles. Los cambios y borrados se propagan en ambos sentidos.
 
+## Icono en la bandeja
+
+`java -jar sync-client.jar tray` hace lo mismo que el arranque normal y añade un icono junto al reloj (barra de menú en macOS). Su color indica el estado: verde al día, azul girando mientras transfiere, ámbar esperando a otros equipos o sin configurar, gris en pausa y rojo si hay un error o está desconectado. El menú ofrece **Sincronizar ahora**, **Pausar** o **Reanudar sincronización**, **Abrir panel** y **Salir**. El doble clic en Windows, o el clic en otros sistemas, equivale a sincronizar ahora.
+
+- **Sincronizar ahora** adelanta el escaneo completo de la carpeta, envía el resumen a los pares conectados y, si estabas desconectado, salta la espera del reintento. Sin otro equipo conectado no hay con quién sincronizar y el estado será "Esperando otros equipos".
+- **Pausar** cierra la conexión y deja de vigilar la carpeta. Al reanudar se reconcilian los cambios de ambos lados, y los borrados hechos durante la pausa se propagan igual que cualquier otro.
+- Los mismos botones están en el panel local, que sirve también si tu sistema no tiene bandeja. En ese caso `tray` lo indica y continúa como `web`.
+- En Linux la bandeja depende del escritorio. En GNOME suele requerir una extensión de indicadores.
+
 ## Comprobar la sincronización
 
 Crea un archivo de texto con un nombre nuevo en el primer equipo. Comprueba el contenido en el segundo, añade una línea allí y confirma que aparece en el primero. Revisa pendientes, conflictos y omisiones en ambos paneles. Un contador de pendientes a cero por sí solo no confirma la entrega.

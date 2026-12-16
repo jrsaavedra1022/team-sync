@@ -53,7 +53,11 @@ final class Agent {
   final BlockingQueue<byte[]> inbox = new ArrayBlockingQueue<>(12);
   WebSocket socket;
   long nextStats, nextScan, fullScan, nextPeers, nextFull, nextReport, nextPing;
-  String state = "";
+  volatile String state = "";
+  /** Controles manuales, usados por el icono de bandeja y por el panel local. */
+  volatile boolean paused, syncNow;
+
+  volatile int busy;
 
   Agent(Profile p) throws Exception {
     profile = p;
@@ -90,7 +94,21 @@ final class Agent {
     }
   }
 
+  /** Espera hasta que pase el tiempo, o hasta que se pida sincronizar o pausar. */
+  boolean nap(long ms) throws InterruptedException {
+    long end = System.currentTimeMillis() + ms;
+    while (System.currentTimeMillis() < end && !paused) {
+      if (syncNow) {
+        syncNow = false;
+        return true;
+      }
+      Thread.sleep(Math.min(200, Math.max(1, end - System.currentTimeMillis())));
+    }
+    return false;
+  }
+
   void report(String status) throws Exception {
+    busy = pending.size() + active.size();
     if (!status.equals(state)) {
       System.out.println(status);
       state = status;
@@ -187,10 +205,16 @@ final class Agent {
       try {
         maintain(System.currentTimeMillis());
         index.checkRoot();
+        if (paused) {
+          syncNow = false;
+          if (!"Pausado".equals(state)) report("Pausado");
+          nap(500);
+          continue;
+        }
         var config = me(profile);
         if (!config.approved()) {
           report("Pendiente de aprobación");
-          Thread.sleep(3000);
+          nap(3000);
           continue;
         }
         index.scan(true);
@@ -206,9 +230,17 @@ final class Agent {
         nextStats = nextPeers = nextFull = nextReport = nextPing = 0;
         fullScan = System.currentTimeMillis() + 120000;
         delay = 1;
-        while (!socket.isInputClosed() && !socket.isOutputClosed()) {
+        while (!paused && !socket.isInputClosed() && !socket.isOutputClosed()) {
           long now = System.currentTimeMillis();
           maintain(now);
+          if (syncNow) {
+            // Sincronizar ahora: escaneo completo, resumen a los pares y revisión de pares.
+            syncNow = false;
+            nextScan = 0;
+            fullScan = 0;
+            nextFull = 0;
+            nextPeers = 0;
+          }
           if (index.events()) nextScan = Math.min(nextScan, now + 500);
           if (now >= nextScan) {
             index.scan(now >= fullScan);
@@ -293,9 +325,13 @@ final class Agent {
         active.clear();
         inbox.clear();
       }
+      if (paused) {
+        delay = 1;
+        continue;
+      }
       report("Desconectado");
-      Thread.sleep(delay * 1000L);
-      delay = Math.min(delay * 2, 30);
+      // Sincronizar ahora salta la espera del reintento.
+      delay = nap(delay * 1000L) ? 1 : Math.min(delay * 2, 30);
     }
   }
 
