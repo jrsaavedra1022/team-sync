@@ -1,5 +1,11 @@
 # Cambios
 
+## 0.3.0 · 2026-12-16
+
+- Panel web local, alta de equipos y limpieza configurable del perfil. El arranque sin argumentos abre el servicio local. Para procesos sin interfaz utiliza run.
+- Gradle Wrapper, imagen Docker y despliegue de una réplica en Kubernetes.
+- Ejemplos genéricos de carpetas y validación del panel. Se mantiene el protocolo v2.
+
 ## 0.2.0 · 2026-12-16
 
 - La transferencia usa bloques de 256 KiB y confirma su integridad con SHA-256. El receptor revalida el prefijo después de un corte o reinicio.

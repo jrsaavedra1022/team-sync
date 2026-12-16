@@ -15,8 +15,8 @@ import urllib.request as u
 from pathlib import Path
 
 base = Path(__file__).resolve().parents[1]
-server = base / "server/target/sync-server.jar"
-client = base / "client/target/sync-client.jar"
+server = base / "server/build/libs/sync-server.jar"
+client = base / "client/build/libs/sync-client.jar"
 with socket.socket() as s:
     s.bind(("127.0.0.1", 0))
     port = s.getsockname()[1]
@@ -168,7 +168,7 @@ with tempfile.TemporaryDirectory() as folder:
         return json.loads(u.urlopen(req, timeout=3, context=ctx).read() or "null")
 
     def path(i):
-        return root / ("files-" + i) / "Carpeta" / "prueba.bru"
+        return root / ("files-" + i) / "Carpeta" / "prueba.txt"
 
     def join(i, group):
         code = api("invites?group=" + group, "POST")["code"]
@@ -300,7 +300,7 @@ with tempfile.TemporaryDirectory() as folder:
             if item.is_file():
                 data = item.read_bytes()
                 assert (
-                    b"prueba.bru" not in data and b"contenido-privado-demo" not in data
+                    b"prueba.txt" not in data and b"contenido-privado-demo" not in data
                 )
         print(
             "OK sin contenido ni rutas en el registro",

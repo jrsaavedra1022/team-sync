@@ -1,0 +1,108 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: team-sync
+data:
+  SERVER_ADDRESS: "0.0.0.0"
+  SERVER_PORT: "8787"
+  SYNC_SERVER_HOME: /data/state
+  SYNC_ADMIN_FILE: /run/team-sync/admin.key
+  JAVA_TOOL_OPTIONS: "-Xms32m -Xmx192m -XX:+UseSerialGC"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: team-sync-registry
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: team-sync
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: team-sync
+  template:
+    metadata:
+      labels:
+        app: team-sync
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: relay
+          image: team-sync:0.3.0
+          ports:
+            - name: http
+              containerPort: 8787
+          envFrom:
+            - configMapRef:
+                name: team-sync
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              cpu: "1"
+              memory: 384Mi
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 45
+            periodSeconds: 15
+          volumeMounts:
+            - name: registry
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+            - name: admin
+              mountPath: /run/team-sync
+              readOnly: true
+      volumes:
+        - name: admin
+          secret:
+            secretName: team-sync-admin
+            defaultMode: 0440
+        - name: registry
+          persistentVolumeClaim:
+            claimName: team-sync-registry
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 32Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: team-sync
+spec:
+  type: ClusterIP
+  selector:
+    app: team-sync
+  ports:
+    - name: http
+      port: 8787
+      targetPort: http

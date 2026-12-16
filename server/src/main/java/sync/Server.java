@@ -35,7 +35,12 @@ public class Server implements WebSocketConfigurer {
                       "SYNC_SERVER_HOME", System.getProperty("user.home") + "/.sync-server"))
           .toAbsolutePath()
           .normalize();
-  static final Path ADMIN = HOME.resolve("admin.key"), DB = HOME.resolve("registry.json");
+  static final Path
+      ADMIN =
+          Path.of(
+              System.getenv()
+                  .getOrDefault("SYNC_ADMIN_FILE", HOME.resolve("admin.key").toString())),
+      DB = HOME.resolve("registry.json");
   static final SecureRandom RNG = new SecureRandom();
   static final int LIMIT = 320 * 1024;
   static FileLock lock;
@@ -110,9 +115,11 @@ public class Server implements WebSocketConfigurer {
             .tryLock();
     if (lock == null)
       throw new IllegalStateException("Ya hay otro servidor usando este directorio.");
-    if (!Files.exists(ADMIN)) write(ADMIN, random().getBytes(StandardCharsets.UTF_8));
+    if (ADMIN.equals(HOME.resolve("admin.key")) && !Files.exists(ADMIN))
+      write(ADMIN, random().getBytes(StandardCharsets.UTF_8));
     admin = Files.readString(ADMIN).trim();
-    if (admin.length() < 30) throw new IllegalStateException("Clave administrativa inválida");
+    if (!admin.matches("[A-Za-z0-9_-]{32}"))
+      throw new IllegalStateException("Clave administrativa inválida");
     registry =
         Files.exists(DB)
             ? JSON.readValue(DB.toFile(), Registry.class)

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Team Sync · Este equipo</title>
+<link rel="stylesheet" href="/ui.css">
+<script defer src="/ui.js"></script>
+<header><nav><strong><span>⇄</span> Team Sync</strong><small>Panel local</small></nav></header>
+<main>
+  <p id="error" role="alert" hidden></p>
+  <section id="setup" hidden>
+    <h1>Conecta este equipo</h1>
+    <p>Usa una invitación del administrador y elige una carpeta para el grupo.</p>
+    <form id="join">
+      <label>Servidor<input type="url" name="server" required placeholder="https://sync.example.org"></label>
+      <label>Nombre del equipo<input name="name" required maxlength="48" placeholder="Portátil de Ana"></label>
+      <label>Ruta absoluta de la carpeta<input name="folder" required placeholder="C:\Equipo o /Users/ana/Equipo"></label>
+      <label>Código de invitación<input type="password" autocomplete="off" name="code" required minlength="32" maxlength="32"></label>
+      <label class="check"><input type="checkbox" name="consent" required>Compartir los archivos de esta carpeta en ambos sentidos. Los cambios y borrados también se propagan.</label>
+      <button>Vincular equipo</button>
+    </form>
+  </section>
+  <section hidden id="connected">
+    <small id="state"></small><h1 id="device"></h1>
+    <p id="folder"></p><p id="endpoint"></p>
+    <div id="stats"></div>
+    <h2>Huella del equipo</h2>
+    <code id="fingerprint"></code>
+    <p>Compara esta huella con el administrador antes de aprobar el equipo.</p>
+    <div id="activity"></div>
+  </section>
+  <aside hidden id="settings">
+    <h2>Limpieza automática</h2>
+    <p>Solo afecta al almacenamiento privado de este equipo.</p>
+    <form id="policy">
+      <label>Descargas inactivas (horas)<input name="partialHours" type="number" min="0" max="87600" required></label>
+      <label>Caché sin uso (horas)<input name="cacheHours" type="number" min="0" max="87600" required></label>
+      <label>Revisar cada (minutos)<input name="intervalMinutes" type="number" min="1" max="1440" required></label>
+      <p>Usa 0 horas para conservar una categoría. Los parciales eliminados se descargarán desde cero.</p>
+      <button>Guardar ajustes</button>
+      <output id="notice"></output>
+    </form>
+    <p id="capacity"></p>
+  </aside>
+</main>
+</html>

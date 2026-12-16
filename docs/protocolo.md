@@ -1,4 +1,4 @@
-# Transferencia y recuperación de Team Sync 0.2
+# Transferencia y recuperación de Team Sync 0.3
 
 La API REST mantiene grupos y autentica dispositivos. Tras el alta, cada cliente abre una conexión saliente a `/v2/link`. Una conexión WebSocket transporta las tramas ya cifradas por los clientes. El relé verifica la membresía y sustituye el ID de destino por el de origen al reenviar. Si el receptor no está, el emisor volverá a anunciar sus versiones al reconectar. No hay cola de entrega fuera de línea.
 
@@ -20,8 +20,8 @@ El límite de trama es 320 KiB, incluyendo metadatos y cifrado. El primer bloque
 2. Ante un corte, el siguiente intento relee el prefijo guardado y verifica cada bloque. Descarta la cola desde el primer bloque incompleto o dañado. El primer get usa el desplazamiento validado. Pueden volver a viajar los bloques en tránsito o aún no confirmados.
 3. Después del último bloque valida la huella esperada para todo el archivo y mueve el parcial a objects. Si la huella final falla descarta el parcial. Un origen con otra versión usa otro hash y comienza una descarga nueva.
 4. La publicación crea un temporal en el directorio de destino y comprueba nuevamente el contenido y la copia local antes del reemplazo atómico. La operación requiere un sistema de archivos compatible. Se conservan el índice de versiones, el diario de publicación y las copias de conflictos.
-5. La caché y los parciales antiguos no tienen recolección automática. Supervisa el espacio privado. La reserva mínima de 128 MiB no es una cuota. Puede haber hasta dos descargas simultáneas, datos antiguos, objetos y temporales de publicación en el mismo disco.
+5. La limpieza automática se detalla en [límites](limites.md). Supervisa el espacio privado. La reserva mínima de 128 MiB no es una cuota. Puede haber hasta dos descargas simultáneas, datos antiguos, objetos y temporales de publicación en el mismo disco.
 
 ## Compatibilidad
 
-Las versiones 0.1 y 0.2 no intercambian tramas entre sí. Detén los clientes, respalda por separado las carpetas de datos y los perfiles privados y actualiza servidor y clientes como un conjunto. El piloto conserva los nombres de los archivos de configuración. Verifica el alta y los permisos con datos de laboratorio antes de migrar. Para volver a 0.1 restaura juntos sus perfiles y JAR y reconcilia manualmente los archivos mayores de 1 MiB.
+Las versiones 0.2 y 0.3 comparten protocolo y perfil. Las versiones 0.1 y 0.2 no intercambian tramas entre sí. Detén los clientes, respalda por separado las carpetas de datos y los perfiles privados y actualiza servidor y clientes como un conjunto. El piloto conserva los nombres de los archivos de configuración. Verifica el alta y los permisos con datos de laboratorio antes de migrar. Para volver a 0.1 restaura juntos sus perfiles y JAR y reconcilia manualmente los archivos mayores de 1 MiB.

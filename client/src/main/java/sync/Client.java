@@ -28,6 +28,8 @@ public class Client {
           .toAbsolutePath()
           .normalize();
   static final Path CONFIG = HOME.resolve("client.json");
+  static final Path POLICY = HOME.resolve("retention.json");
+  static volatile Retention retention;
   static final HttpClient HTTP =
       HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(6)).build();
   static final SecureRandom RNG = new SecureRandom();
@@ -123,7 +125,15 @@ public class Client {
     String url = server(prompt("URL del servidor"));
     String name = prompt("Nombre del equipo");
     String folder = prompt("Carpeta dedicada para compartir");
-    if (folder.isBlank()) throw new IllegalArgumentException("Falta la carpeta");
+    enroll(url, name, folder, null, false);
+  }
+
+  static Profile enroll(String url, String name, String folder, String code, boolean consent)
+      throws Exception {
+    if (Files.exists(CONFIG)) throw new IllegalStateException("Perfil ya registrado.");
+    url = server(url);
+    if (folder.isBlank() || !Path.of(folder).isAbsolute())
+      throw new IllegalArgumentException("Usa una ruta absoluta.");
     Path dir = Path.of(folder).toAbsolutePath().normalize();
     Files.createDirectories(dir);
     dir = dir.toRealPath();
@@ -136,18 +146,18 @@ public class Client {
           "Usa otra carpeta, sin solaparla con perfiles o sincronizadores.");
     try (var ls = Files.list(dir)) {
       if (ls.findAny().isPresent()
-          && !"COMPARTIR"
-              .equals(
-                  prompt(
-                      "Se compartirán los archivos de "
-                          + dir
-                          + ". Escribe COMPARTIR para aceptar")))
-        throw new IllegalArgumentException("Cancelado");
+          && !consent
+          && (code != null
+              || !"COMPARTIR"
+                  .equals(prompt("Se compartirá " + dir + ". Escribe COMPARTIR para aceptar"))))
+        throw new IllegalArgumentException(
+            "La carpeta contiene datos. Confirma que quieres compartirlos.");
     }
-    String code =
-        System.console() == null
-            ? prompt("Código de invitación")
-            : new String(System.console().readPassword("Código de invitación > ")).trim();
+    if (code == null)
+      code =
+          System.console() == null
+              ? prompt("Código de invitación")
+              : new String(System.console().readPassword("Código de invitación > ")).trim();
     var kp = KeyPairGenerator.getInstance("X25519").generateKeyPair();
     var p =
         new Profile(
@@ -186,6 +196,7 @@ public class Client {
             + "\nHuella: "
             + p.id()
             + "\nPendiente de aprobación. Inicia el cliente con run.");
+    return p;
   }
 
   // Clave por dirección y grupo. HKDF-SHA256 con salt de ceros y contexto de protocolo.
@@ -209,14 +220,14 @@ public class Client {
 
   public static void main(String[] args) throws Exception {
     if (args.length > 0 && args[0].equals("help")) {
-      System.out.println("join | run | status | resolve <ruta-relativa>");
+      System.out.println("web | join | run | status | resolve <ruta-relativa>");
       return;
     }
     Files.createDirectories(HOME);
     if (Files.getFileStore(HOME).supportsFileAttributeView("posix"))
       Files.setPosixFilePermissions(
           HOME, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
-    String action = args.length == 0 ? (Files.exists(CONFIG) ? "run" : "join") : args[0];
+    String action = args.length == 0 ? "web" : args[0];
     if (action.equals("status")) {
       Profile p = JSON.readValue(CONFIG.toFile(), Profile.class);
       System.out.println("Huella: " + p.id() + "\nCarpeta: " + p.root);
@@ -232,6 +243,15 @@ public class Client {
       if (lock == null) throw new IllegalStateException("Este perfil ya está activo");
       if (action.equals("join")) {
         join();
+        return;
+      }
+      retention = Retention.load(POLICY);
+      if (action.equals("web")) {
+        try (var ctx = SpringApplication.run(Client.class, args);
+            var ui = new Dashboard()) {
+          ui.start();
+          new Agent(ui.ready.get()).run();
+        }
         return;
       }
       var p = JSON.readValue(CONFIG.toFile(), Profile.class);

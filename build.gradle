@@ -1,0 +1,35 @@
+plugins {
+    id 'org.springframework.boot' version '3.5.16' apply false
+}
+
+subprojects {
+    apply plugin: 'java'
+    apply plugin: 'org.springframework.boot'
+    group = 'local.sync'
+    version = '0.3.0'
+    repositories { mavenCentral() }
+    java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
+    tasks.withType(JavaCompile).configureEach {
+        options.encoding = 'UTF-8'
+        options.compilerArgs.add('-parameters')
+    }
+    dependencies {
+        implementation platform(org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES)
+        testImplementation 'org.junit.jupiter:junit-jupiter'
+        testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    }
+    test { useJUnitPlatform() }
+    jar { enabled = false }
+    bootJar {
+        archiveFileName = "sync-${project.name}.jar"
+        preserveFileTimestamps = false
+        reproducibleFileOrder = true
+    }
+}
+
+project(':client') {
+    dependencies { implementation 'org.springframework.boot:spring-boot-starter-json' }
+}
+project(':server') {
+    dependencies { implementation 'org.springframework.boot:spring-boot-starter-websocket' }
+}

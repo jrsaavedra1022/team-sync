@@ -60,7 +60,7 @@ final class Index {
     content = new ContentStore(HOME, FILE_LIMIT);
     root = Path.of(p.root());
     id = p.id();
-    checkRoot();
+    validateRoot();
     Files.createDirectories(store);
     try (var files = Files.list(store)) {
       for (Path f : files.filter(x -> x.toString().endsWith(".json")).toList()) {
@@ -82,11 +82,15 @@ final class Index {
     }
   }
 
-  void checkRoot() throws IOException {
+  void validateRoot() throws IOException {
     if (!root.toRealPath().equals(root)
         || !Files.isRegularFile(root.resolve(".sync-root"), LinkOption.NOFOLLOW_LINKS)
         || !Files.readString(root.resolve(".sync-root")).equals(id))
       throw new IOException("La carpeta o su marcador desapareció. Se detuvo la sincronización.");
+  }
+
+  void checkRoot() throws IOException {
+    validateRoot();
     if (Files.getFileStore(root).getUsableSpace() < 128L * 1024 * 1024
         || Files.getFileStore(HOME).getUsableSpace() < 128L * 1024 * 1024)
       throw new IOException("Quedan menos de 128 MiB libres. Sincronización detenida.");
@@ -160,6 +164,7 @@ final class Index {
   }
 
   void resolve(String path) throws Exception {
+    checkRoot();
     Entry e = entries.get(path);
     if (e == null || e.heads.size() < 2)
       throw new IllegalArgumentException("No hay ramas pendientes");

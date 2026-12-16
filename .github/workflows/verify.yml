@@ -14,12 +14,14 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-          cache: maven
+          cache: gradle
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Compile, test and package
-        run: ./build.sh
+        run: ./gradlew build
+      - name: Local dashboard
+        run: python3 tests/panel.py
       - name: TLS and synchronization
         run: PILOT_TLS=1 python3 tests/pilot.py
       - name: Resume 100 MiB after a relay outage

@@ -44,4 +44,14 @@ Ejecuta `java -jar sync-client.jar status` desde otra terminal con el mismo perf
 
 Ante un corte de red deja el cliente encendido. Si cerraste la aplicación, vuelve a iniciarla con el mismo SYNC_CLIENT_HOME y la misma carpeta. No borres partial, objects ni el índice. Cuando haya un par conectado que conserve la misma versión, el cliente verifica los bloques guardados y pide el primero que falte. Si cambia el contenido, se descarga la versión nueva desde cero. El servidor no puede entregar una copia cuando nadie la conserva en línea.
 
-Si se agota el disco, libera espacio fuera de los perfiles y revisa el estado antes de volver a iniciar. El cliente guarda instantáneas locales y puede necesitar varias veces el tamaño del archivo. Los parciales antiguos no se eliminan automáticamente. No uses la misma raíz en dos sincronizadores.
+Si se agota el disco, libera espacio fuera de los perfiles y revisa el estado antes de volver a iniciar. El cliente guarda instantáneas locales y puede necesitar varias veces el tamaño del archivo. No uses la misma raíz en dos sincronizadores.
+
+## Limpieza automática
+
+Al iniciar el agente y cada SYNC_CLEANUP_MINUTES (60 por defecto) se examina exclusivamente el perfil privado. El proceso se ejecuta entre mensajes. Los ajustes del panel se guardan en retention.json y se aplican en el siguiente ciclo del agente, incluso durante reintentos de conexión. El contador reclaimedBytes muestra los bytes retirados desde el arranque.
+
+- SYNC_PARTIAL_HOURS conserva por defecto 72 horas los pares .part y .sha256. Ambos deben ser antiguos según su última modificación. Un parcial caducado se vuelve a descargar si se necesita.
+- SYNC_CACHE_HOURS permite eliminar objetos con más de 24 horas desde su última modificación cuando ya no están referenciados. Una versión antigua puede retirarse en la primera revisión tras quedar sin referencias. No equivale a mantener un historial durante 24 horas tras cada borrado.
+- Las horas admiten valores enteros entre 0 y 87600. Cero desactiva esa categoría. El intervalo admite de 1 a 1440 minutos.
+
+Se protegen todas las ramas del índice, las solicitudes y transferencias vigentes. La limpieza se omite con un diario de publicación pendiente. No se recorren carpetas compartidas ni se retiran conflictos, archivos ajenos, índices o marcadores de borrado. No es una cuota total de disco. Para volver a los valores de entorno, detén el cliente y mueve retention.json fuera del perfil.

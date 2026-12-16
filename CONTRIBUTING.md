@@ -2,7 +2,7 @@
 
 1. Revisa el alcance y describe un caso reproducible sin archivos reales. Para incidentes sensibles sigue [SECURITY.md](SECURITY.md).
 2. Parte de main y usa una rama corta por cambio. Mantén separados el protocolo, el almacenamiento y la presentación. Haz commits acotados con el motivo del cambio.
-3. Usa JDK 21 y el wrapper de Maven incluido. Para las pruebas entre procesos instala Python 3.11 o superior y deja libres al menos 600 MiB. Ejecuta las pruebas desde la raíz con perfiles temporales.
+3. Usa JDK 21 y el wrapper de Gradle incluido. Para las pruebas entre procesos instala Python 3.11 o superior y deja libres al menos 600 MiB. Ejecuta las pruebas desde la raíz con perfiles temporales.
 4. Formatea Java con google-java-format 1.25.2, estilo predeterminado. Respeta .editorconfig. Evita dependencias nuevas si el JDK cubre la necesidad. Documenta su licencia y justificación si añades una.
 5. Incluye una prueba que falle antes de una corrección. Para cambios de transporte cubre duplicados, cortes, límites, archivos vacíos, contraseñas ausentes en los registros y datos dañados. No rebajes los controles de integridad para hacer pasar pruebas.
 6. Conserva la compatibilidad con los perfiles de disco. Si cambia el formato o el protocolo, documenta la migración y cómo volver atrás. Actualiza README y CHANGELOG.
@@ -11,13 +11,14 @@
 ## Validación local en Bash
 
 ```sh
-./build.sh
+./gradlew build
+python3 tests/panel.py
 PILOT_TLS=1 python3 tests/pilot.py
 PILOT_TLS=1 PILOT_LARGE=1 python3 tests/pilot.py
 git diff --check
 ```
 
-En Windows ejecuta `.\mvnw.cmd verify` y establece las variables en PowerShell antes de ejecutar Python. La prueba grande genera datos aleatorios, detiene por la fuerza únicamente el servidor hijo del laboratorio, lo reinicia y compara el desplazamiento y la huella final. Nunca apunta a un servidor compartido. Ejecuta sin optimizaciones de Python para conservar las aserciones.
+En Windows ejecuta `.\gradlew.bat build` y establece las variables en PowerShell antes de ejecutar Python. La prueba grande genera datos aleatorios, detiene por la fuerza únicamente el servidor hijo del laboratorio, lo reinicia y compara el desplazamiento y la huella final. Nunca apunta a un servidor compartido. Ejecuta sin optimizaciones de Python para conservar las aserciones.
 
 ## Invariantes
 

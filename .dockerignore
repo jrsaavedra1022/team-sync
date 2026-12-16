@@ -1,0 +1,10 @@
+**
+!gradlew
+!gradle/
+!gradle/wrapper/
+!gradle/wrapper/**
+!settings.gradle
+!build.gradle
+!server/
+!server/src/
+!server/src/**

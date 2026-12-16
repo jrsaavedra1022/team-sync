@@ -96,6 +96,7 @@ final class Agent {
       state = status;
     }
     Map<String, Object> m = new LinkedHashMap<>();
+    m.put("reclaimedBytes", reclaimed);
     m.put("time", Instant.now().toString());
     m.put("state", status);
     m.put("onlinePeers", peers.size());
@@ -154,12 +155,38 @@ final class Agent {
     }
   }
 
+  private long nextCleanup;
+  private long reclaimed;
+  private Retention previous;
+
+  void maintain(long now) {
+    var policy = retention;
+    if (now < nextCleanup && policy.equals(previous)) return;
+    previous = policy;
+    nextCleanup = now + TimeUnit.MINUTES.toMillis(policy.intervalMinutes());
+    Set<String> keep = new HashSet<>();
+    index.entries.values().forEach(e -> protect(e, keep));
+    pending.values().forEach(e -> protect(e, keep));
+    active.values().forEach(t -> protect(t.entry, keep));
+    try {
+      reclaimed += policy.clean(HOME, keep, Instant.ofEpochMilli(now));
+    } catch (IOException e) {
+      System.err.println("No se completó la limpieza del perfil. Se reintentará.");
+    }
+  }
+
+  private static void protect(Index.Entry entry, Set<String> keep) {
+    entry.heads().forEach(v -> v.sha256().ifPresent(keep::add));
+  }
+
   void run() throws Exception {
     System.out.println("Huella: " + self + " | " + index.root);
     System.out.println("Límite por archivo: " + FILE_LIMIT / ContentStore.MIB + " MiB");
     int delay = 1;
     while (true) {
       try {
+        maintain(System.currentTimeMillis());
+        index.checkRoot();
         var config = me(profile);
         if (!config.approved()) {
           report("Pendiente de aprobación");
@@ -179,6 +206,7 @@ final class Agent {
         delay = 1;
         while (!socket.isInputClosed() && !socket.isOutputClosed()) {
           long now = System.currentTimeMillis();
+          maintain(now);
           if (index.events()) nextScan = Math.min(nextScan, now + 500);
           if (now >= nextScan) {
             index.scan(now >= fullScan);
