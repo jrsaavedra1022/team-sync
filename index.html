@@ -34,7 +34,7 @@
   <header>
     <div>
       <h1>TEAM SYNC</h1>
-      <p>Sincroniza una carpeta entre varios equipos. Lo que creas, editas o borras en uno se refleja en los demás.</p>
+      <p>Sincroniza una carpeta entre varios equipos. Los archivos y carpetas que creas, editas, mueves o borras en uno se refleja en los demás.</p>
       <a class="button" href="team-sync-client.zip" download>Descargar cliente (.zip)</a>
       <p class="small">Versión 0.4.0 · 14 MB · requiere Java 21</p>
     </div>
@@ -50,29 +50,30 @@
     <div class="card"><b>Icono en la bandeja</b><p>Conecta, desconecta y sincroniza desde una ventana pequeña, sin navegador. La aplicación está en inglés.</p></div>
     <div class="card"><b>Cifrado entre equipos</b><p>El contenido viaja cifrado y el servidor no puede leerlo.</p></div>
     <div class="card"><b>Archivos grandes</b><p>Hasta 500 MB por archivo por defecto, configurable. Si se corta la conexión, continúa donde iba.</p></div>
-    <div class="card"><b>Conflictos</b><p>Si dos personas editan lo mismo, conserva las dos versiones.</p></div>
-    <div class="card"><b>Ajustes a tu medida</b><p>Tamaño máximo, revisión de la carpeta y limpieza automática.</p></div>
+    <div class="card"><b>Conflictos</b><p>Si dos personas editan lo mismo, conserva las dos versiones como archivos en la carpeta.</p></div>
+    <div class="card"><b>Ajustes a tu medida</b><p>Tamaño máximo, carpetas o archivos a excluir y cuánto se guardan los borrados.</p></div>
   </div>
 
   <h2>Cómo empezar</h2>
   <ol>
     <li>Pide a quien administra tu grupo la <strong>dirección del servidor</strong> y tu <strong>usuario y contraseña</strong> (o un código de invitación). Esta página no incluye un servidor.</li>
     <li>Instala <a href="https://adoptium.net/temurin/releases/?version=21">Java 21</a>.</li>
-    <li>Descarga el zip, descomprímelo y abre <strong>sync-client.jar</strong> con doble clic. Aparecerá un icono junto al reloj. Si no se abre, ejecuta en esa carpeta:
-      <pre><code>java -jar sync-client.jar</code></pre></li>
+    <li>Descarga el zip, descomprímelo y abre <strong>team-sync.jar</strong> con doble clic. Aparecerá un icono junto al reloj. Si no se abre, ejecuta en esa carpeta:
+      <pre><code>java -jar team-sync.jar</code></pre></li>
     <li>Entra con tus datos y elige una carpeta. Empieza con una vacía.</li>
   </ol>
 
   <h2>Antes de usarlo</h2>
   <ul>
-    <li><strong>No es una copia de seguridad.</strong> Los borrados también se propagan, así que mantén respaldos.</li>
+    <li><strong>No es una copia de seguridad.</strong> Los borrados también se propagan (se guardan un tiempo en cada equipo), así que mantén respaldos.</li>
+    <li>Todos los equipos del grupo deben usar esta misma versión del cliente.</li>
     <li>Para recibir los cambios tiene que haber conectado otro equipo que ya los tenga.</li>
     <li>Todos los miembros del grupo pueden modificar y borrar archivos.</li>
   </ul>
 
   <footer>
     <p><a href="https://github.com/jrsaavedra1022/team-sync">Código fuente y documentación</a> · Licencia MIT</p>
-    <p class="small">SHA-256 de team-sync-client.zip: <code>4e91a4c09cc32b6cb8b07f58599b701b5746cf41ddb40865f54fdcb0a63caa0a</code></p>
+    <p class="small">SHA-256 de team-sync-client.zip: <code>cad8c1b19f4bb3f0a2d28af961530f7a38f37b79da48df87c17aec06fb392c79</code></p>
   </footer>
 </main>
 </body>
