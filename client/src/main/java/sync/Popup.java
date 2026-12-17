@@ -316,6 +316,14 @@ final class Popup extends JPanel {
     return scroll;
   }
 
+  private void openFolder() {
+    try {
+      Desktop.getDesktop().open(Path.of(profile.root()).toFile());
+    } catch (IOException | IllegalArgumentException | UnsupportedOperationException e) {
+      notice.setText("Could not open the folder.");
+    }
+  }
+
   private void openDeleted() {
     try {
       var bin = Files.createDirectories(HOME.resolve("deleted"));
@@ -431,7 +439,18 @@ final class Popup extends JPanel {
     row(form, label("Device name", 12, MUTED), editName);
     currentFolder.setEditable(false);
     currentUser.setEditable(false);
-    row(form, label("Synced folder", 12, MUTED), currentFolder);
+    var open = button("");
+    open.setIcon(new FolderIcon());
+    open.setBackground(FOOTER);
+    open.setBorder(new EmptyBorder(0, 10, 0, 10));
+    open.setToolTipText("Open folder");
+    open.getAccessibleContext().setAccessibleName("Open folder");
+    open.addActionListener(e -> openFolder());
+    var synced = new JPanel(new BorderLayout(6, 0));
+    synced.setOpaque(false);
+    synced.add(currentFolder, BorderLayout.CENTER);
+    synced.add(open, BorderLayout.EAST);
+    row(form, label("Synced folder", 12, MUTED), synced);
     row(form, label("Username", 12, MUTED), currentUser);
     form.add(Box.createVerticalStrut(8));
     var store = button("Save");
