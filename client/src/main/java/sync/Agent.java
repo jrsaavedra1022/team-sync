@@ -265,7 +265,7 @@ final class Agent {
         if (paused) {
           syncNow = false;
           if (!"Paused".equals(state)) report("Paused");
-          nap(500);
+          Thread.sleep(500);
           continue;
         }
         var config = me(profile);

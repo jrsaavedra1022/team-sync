@@ -66,12 +66,12 @@ Carga la imagen en tu clúster o cambia `newName` en `deploy/k8s/kustomization.y
 
 ### Docker
 
-Compila con `docker build -t team-sync:0.4.0 .`. El contenedor usa UID 10001.
+Compila con `docker build -t team-sync:0.5.0 .`. El contenedor usa UID 10001.
 
 ```sh
 docker run -d --name team-sync --restart unless-stopped -p 127.0.0.1:8787:8787 \
   -e SYNC_CONFIG=/etc/team-sync/config.json \
-  -v "$PWD/config.json:/etc/team-sync/config.json:ro" team-sync:0.4.0
+  -v "$PWD/config.json:/etc/team-sync/config.json:ro" team-sync:0.5.0
 ```
 
 ## Servidor con invitaciones (modo anterior)

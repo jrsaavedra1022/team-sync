@@ -4,5 +4,5 @@ resources:
   - relay.yaml
 images:
   - name: team-sync
-    newName: team-sync
-    newTag: 0.4.0
+    newName: ghcr.io/jrsaavedra1022/team-sync-server
+    newTag: 0.5.0

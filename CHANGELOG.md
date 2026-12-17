@@ -1,6 +1,9 @@
 # Cambios
 
-## Próxima versión
+## 0.5.0
+
+- Descargas en GitHub Releases, imagen de servidor en GHCR y web desde main.
+- Se corrige el consumo de CPU en pausa y la detección de cambios de mayúsculas en macOS.
 
 - Servidor sin estado: con `SYNC_CONFIG` lee un archivo de solo lectura con grupos y un usuario con contraseña por miembro. No guarda equipos ni invitaciones, así que sirve en pods efímeros. Los tokens se firman con HMAC. Quitar un usuario del archivo corta su acceso sin reiniciar. Límite de equipos conectados por usuario.
 - El cliente se registra con usuario y contraseña (CLI y panel local). El modo con invitaciones sigue disponible.

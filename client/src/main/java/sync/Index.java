@@ -268,11 +268,13 @@ final class Index {
     aliases.put(key, name);
   }
 
-  private static final boolean WINDOWS = System.getProperty("os.name").startsWith("Windows");
+  private static final boolean CHECK_CASE =
+      System.getProperty("os.name").startsWith("Windows")
+          || System.getProperty("os.name").startsWith("Mac");
 
-  /** Windows no distingue mayúsculas: solo cuenta si el nombre del disco es exactamente este. */
+  /** En Windows y macOS una ruta con otra capitalización puede apuntar al mismo archivo. */
   private static boolean exactName(Path f) throws IOException {
-    return !WINDOWS
+    return !CHECK_CASE
         || Files.notExists(f, LinkOption.NOFOLLOW_LINKS)
         || f.toRealPath(LinkOption.NOFOLLOW_LINKS).toString().equals(f.toString());
   }
