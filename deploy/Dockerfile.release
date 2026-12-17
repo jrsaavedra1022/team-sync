@@ -1,0 +1,8 @@
+FROM eclipse-temurin:21-jre
+WORKDIR /app
+COPY sync-server.jar server.jar
+RUN mkdir /data && chown 10001:10001 /data
+ENV SERVER_ADDRESS=0.0.0.0 SYNC_SERVER_HOME=/data/state
+EXPOSE 8787
+USER 10001:10001
+ENTRYPOINT ["java","-jar","/app/server.jar"]
