@@ -108,6 +108,7 @@ java -jar client/build/libs/team-sync.jar
 | Esperando otros equipos | Comprueba que otro participante aprobado del mismo grupo esté conectado y tenga los datos. |
 | Error de conexión | Verifica DNS, certificado HTTPS y reenvío de `/v2/link` en el proxy. |
 | Archivo omitido | Revisa el límite en ambos equipos, el espacio libre y las exclusiones del [README](../README.md#configuración-y-operación). |
-| Falta la carpeta o el marcador | Comprueba el montaje y restaura la carpeta correcta con su `.sync-root`. No crees un marcador vacío. |
+| Se borró el marcador `.sync-root` | No hay que hacer nada: el cliente lo vuelve a escribir. |
+| Se borró, movió o vació la carpeta | El cliente la recrea y la descarga de nuevo de los demás equipos. No se propaga como borrado. |
 
 Para revisar el estado usa `java -jar client/build/libs/team-sync.jar status` con el mismo perfil. Consulta [límites y limpieza](limites.md) y [seguridad](../SECURITY.md).

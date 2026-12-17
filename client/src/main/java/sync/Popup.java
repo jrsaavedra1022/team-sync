@@ -183,10 +183,6 @@ final class Popup extends JPanel {
     fit();
   }
 
-  boolean showingMain() {
-    return view.equals("main");
-  }
-
   void toggleSettings() {
     if (profile == null) return;
     if (!view.equals("main") && !view.equals("login") && !view.equals("folder")) {

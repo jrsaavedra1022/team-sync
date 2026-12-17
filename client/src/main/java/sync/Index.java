@@ -109,7 +109,6 @@ final class Index {
     content = new ContentStore(HOME, FILE_LIMIT);
     root = Path.of(p.root());
     id = p.id();
-    validateRoot();
     Files.createDirectories(store);
     try (var files = Files.list(store)) {
       for (Path f : files.filter(x -> x.toString().endsWith(".json")).toList()) {
@@ -119,6 +118,7 @@ final class Index {
       }
     }
     loadExclusions();
+    restoreRoot();
     for (var e : entries.values())
       if (main(e) != null) aliases.put(e.path.toLowerCase(Locale.ROOT), e.path);
     purge(Client.trashDays);
@@ -163,11 +163,82 @@ final class Index {
     save(HOME.resolve("excluded.json"), JSON.writeValueAsBytes(detached));
   }
 
+  /**
+   * La carpeta desapareció o la vaciaron entera. No son borrados que haya que propagar: se abre de
+   * nuevo el índice, que la recrea y pide todo a los demás.
+   */
+  static final class FolderLost extends IOException {
+    FolderLost() {
+      super("The synced folder disappeared. It will be downloaded again.");
+    }
+  }
+
+  private long unmarkedSince;
+
+  /**
+   * Si solo falta el marcador se vuelve a escribir, pero no enseguida: un borrado de toda la carpeta
+   * suele empezar por él. Con cualquier cosa que falte, no se anota como borrado.
+   */
   void validateRoot() throws IOException {
-    if (!root.toRealPath().equals(root)
-        || !Files.isRegularFile(root.resolve(".sync-root"), LinkOption.NOFOLLOW_LINKS)
-        || !Files.readString(root.resolve(".sync-root")).equals(id))
-      throw new IOException("The folder or its marker disappeared. Sync stopped.");
+    if (marked()) {
+      unmarkedSince = 0;
+      return;
+    }
+    if (!intact()) throw new FolderLost();
+    if (unmarkedSince == 0) unmarkedSince = System.currentTimeMillis();
+    else if (System.currentTimeMillis() - unmarkedSince >= 5000) mark();
+  }
+
+  private boolean marked() {
+    try {
+      var marker = root.resolve(".sync-root");
+      return root.toRealPath().equals(root)
+          && Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS)
+          && Files.readString(marker).equals(id);
+    } catch (IOException e) {
+      return false;
+    }
+  }
+
+  /** Todo lo sincronizado sigue en su sitio. */
+  private boolean intact() {
+    return Files.isDirectory(root)
+        && entries.values().stream()
+            .allMatch(
+                e ->
+                    main(e) == null
+                        || excluded.matches(e.path)
+                        || Files.exists(root.resolve(e.path), LinkOption.NOFOLLOW_LINKS));
+  }
+
+  private void mark() throws IOException {
+    save(root.resolve(".sync-root"), id.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+  }
+
+  /** Al abrir el índice: deja la carpeta y su marcador listos para sincronizar. */
+  private void restoreRoot() throws IOException {
+    if (marked()) return;
+    boolean kept = intact();
+    Files.createDirectories(root);
+    if (!root.toRealPath().equals(root))
+      throw new IOException("The synced folder is now a link. Sync stopped.");
+    if (!kept) forget();
+    // El marcador va al final: si esto se interrumpe, se repite entero.
+    mark();
+  }
+
+  /** Olvida lo que había en la carpeta, sin anotar borrados. El contador nunca retrocede. */
+  private void forget() throws IOException {
+    if (!entries.isEmpty()) System.out.println("Synced folder was recreated. Downloading again.");
+    save(
+        HOME.resolve("sequence"),
+        Long.toString(sequence).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    Files.deleteIfExists(journal);
+    for (String path : entries.keySet())
+      Files.deleteIfExists(store.resolve(pathHash(path) + ".json"));
+    entries.clear();
+    detached.clear();
+    Files.deleteIfExists(HOME.resolve("excluded.json"));
   }
 
   void checkRoot() throws IOException {
@@ -464,6 +535,8 @@ final class Index {
           more = true;
           break;
         }
+        // Que falte un archivo solo es un borrado si la carpeta sigue siendo la misma.
+        validateRoot();
         stamps.remove(e.path);
         attempt(e.path, now);
       }

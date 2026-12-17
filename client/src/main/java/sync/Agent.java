@@ -45,7 +45,7 @@ final class Agent {
   record Request(String peer, String path, String digest) {}
 
   final Profile profile;
-  final Index index;
+  Index index;
   final String self;
   final Map<String, Keys> peers = new HashMap<>();
   final Map<Request, Index.Entry> pending = new LinkedHashMap<>();
@@ -315,6 +315,7 @@ final class Agent {
               && now >= lastScan + Math.max(500, 10 * index.walkCost)) scan();
           boolean all = now >= nextFull;
           if (now >= nextPeers) {
+            index.validateRoot();
             Me m = me(profile);
             if (!m.approved()) throw new SecurityException("Permission revoked");
             Set<String> present = new HashSet<>();
@@ -378,6 +379,9 @@ final class Agent {
             packet = i < 63 ? inbox.poll() : null;
           }
         }
+      } catch (Index.FolderLost e) {
+        // Se atiende abajo, ya sin conexión.
+        System.err.println(e.getMessage());
       } catch (SecurityException e) {
         report("Authorization denied");
         throw e;
@@ -387,17 +391,19 @@ final class Agent {
           | java.net.SocketException e) {
         System.err.println("Connection lost. Retrying.");
       } catch (IOException e) {
-        if (e instanceof FileSystemException
+        // Muchos errores son consecuencia de que la carpeta ya no está.
+        if (lost()) System.err.println("The synced folder disappeared: " + e.getMessage());
+        else if (e instanceof FileSystemException
             || Files.exists(index.journal)
             || e.getMessage() != null
                 && e.getMessage()
                     .matches(
-                        ".*(marker|MiB|Symbolic|collision|special"
+                        ".*(MiB|Symbolic|collision|special"
                             + " file|Uppercase|corrupt).*")) {
           report("Stopped: check folder and disk space");
           throw e;
         }
-        System.err.println("I/O error: " + e.getMessage());
+        else System.err.println("I/O error: " + e.getMessage());
       } finally {
         if (socket != null) {
           socket.abort();
@@ -410,6 +416,7 @@ final class Agent {
         take();
         while (!inbox.isEmpty()) take();
       }
+      if (lost()) reopen();
       if (paused || stopped) {
         delay = 1;
         continue;
@@ -417,6 +424,32 @@ final class Agent {
       report("Disconnected");
       // Sincronizar ahora salta la espera del reintento.
       delay = nap(delay * 1000L) ? 1 : Math.min(delay * 2, 30);
+    }
+  }
+
+  private boolean lost() {
+    try {
+      index.validateRoot();
+      return false;
+    } catch (Index.FolderLost e) {
+      return true;
+    } catch (IOException e) {
+      return false;
+    }
+  }
+
+  /** Empieza de cero con la carpeta. Si aún no se puede recrear, se intenta en la siguiente vuelta. */
+  private void reopen() {
+    try {
+      // Mientras se vigila, Windows no termina de borrar la carpeta.
+      index.watcher.close();
+      var fresh = new Index(profile);
+      index = fresh;
+      oversized.clear();
+      mismatches.clear();
+      counted = -1;
+    } catch (Exception e) {
+      System.err.println("Could not recreate the synced folder: " + e.getMessage());
     }
   }
 

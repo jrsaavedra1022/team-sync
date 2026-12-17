@@ -73,8 +73,9 @@ final class Tray implements AutoCloseable, Popup.Host {
         new WindowAdapter() {
           @Override
           public void windowLostFocus(WindowEvent e) {
-            // Durante el registro se mantiene abierta para poder copiar datos de otra aplicación.
-            if (agent != null && popup.showingMain()) hide();
+            // Un clic fuera la cierra. Solo se queda mientras está abierto el selector de carpetas,
+            // que es cuando deja de estar siempre encima.
+            if (window.isAlwaysOnTop()) hide();
           }
         });
     var open = new MenuItem("Open");

@@ -602,9 +602,72 @@ def phase_server_restart():
     check("cambios hechos con el servidor caído", 300, stable=20)
 
 
+def marker_back(i, seconds=60):
+    mark = folder(i) / ".sync-root"
+    end = time.time() + seconds
+    while time.time() < end:
+        if mark.is_file() and len(mark.read_text()) == 64:
+            return
+        time.sleep(1)
+    fail("no volvió el marcador", [f"c{i:02d}"])
+
+
+def wipe(i):
+    retry(lambda: shutil.rmtree(folder(i)))
+
+
+def phase_recovery():
+    for n in range(30):
+        put(1, f"rec/sub{n % 3}/f{n}.json", f"dato {n}")
+    mkdir(1, "rec/vacia")
+    check("base para recuperación")
+
+    (folder(2) / ".sync-root").unlink()
+    marker_back(2)
+    check("borran el marcador con el cliente abierto")
+
+    stop(2)
+    (folder(2) / ".sync-root").unlink()
+    start(2)
+    marker_back(2)
+    check("borran el marcador con el cliente cerrado")
+
+    (folder(2) / ".sync-root").write_text("otra cosa")
+    marker_back(2)
+    check("marcador dañado")
+
+    wipe(2)
+    marker_back(2, 120)
+    check("borran la carpeta con el cliente abierto", stable=25)
+
+    stop(2)
+    wipe(2)
+    start(2)
+    marker_back(2)
+    check("borran la carpeta con el cliente cerrado", stable=25)
+
+    stop(2)
+    for item in folder(2).iterdir():
+        retry(lambda: shutil.rmtree(item) if item.is_dir() else item.unlink())
+    start(2)
+    check("vacían la carpeta, marcador incluido", stable=25)
+
+    retry(lambda: os.rename(folder(2), work / "c02-movida"))
+    marker_back(2, 120)
+    check("mueven la carpeta a otro sitio", stable=25)
+
+    wipe(1)
+    marker_back(1, 120)
+    check("la borra quien había creado los archivos", stable=25)
+
+    put(2, "rec/despues.txt", "sigue sincronizando")
+    rm(2, "rec/sub1")
+    check("después de todo, crear y borrar sigue funcionando")
+
+
 PHASES = [phase_types, phase_updates, phase_deletes, phase_renames, phase_empty_folders,
           phase_full_folders, phase_bulk, phase_parallel_own, phase_conflicts, phase_chaos,
-          phase_offline, phase_new_device, phase_server_restart]
+          phase_offline, phase_new_device, phase_server_restart, phase_recovery]
 
 
 def main():

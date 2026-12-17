@@ -311,7 +311,15 @@ public class Client {
   private static void serve(Tray tray) throws Exception {
     boolean paused = false;
     while (true) {
-      var a = new Agent(tray.ready.get());
+      Agent a;
+      try {
+        a = new Agent(tray.ready.get());
+      } catch (IOException e) {
+        // Por ejemplo, la unidad de la carpeta no está conectada: se espera sin cerrar el programa.
+        System.err.println("Could not open the synced folder, retrying: " + e.getMessage());
+        Thread.sleep(5000);
+        continue;
+      }
       a.paused = paused;
       agent = a;
       tray.attach(a);
