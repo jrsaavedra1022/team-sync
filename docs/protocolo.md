@@ -18,7 +18,7 @@ El límite de trama es 320 KiB, incluyendo metadatos y cifrado. El primer bloque
 
 Cada ruta conserva un vector de contadores por autor. Una versión que incorpora los cambios anteriores los sustituye. Si dos equipos editan sin haber recibido el cambio del otro, el cliente conserva las versiones concurrentes. Entre contenidos distintos usa como principal la fecha de modificación más reciente. Ante un empate ordena por identificador de autor y después por SHA-256. Un borrado simultáneo a una edición conserva el archivo y marca un conflicto. Un borrado que ya incorpora la edición la sustituye.
 
-El cliente guarda las alternativas en el directorio privado `conflicts`. Consulta [cómo revisar y resolver conflictos](cliente.md#conflictos) antes de elegir una copia.
+El cliente guarda las alternativas junto al archivo, con `.sync-conflict-` en el nombre. Consulta [cómo revisar y resolver conflictos](cliente.md#conflictos) antes de elegir una copia.
 
 ## Estado duradero
 

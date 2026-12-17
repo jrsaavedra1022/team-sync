@@ -38,7 +38,7 @@ Ambos comandos deben mostrar la versión 21. Desde la raíz elige una tarea.
 | Solo servidor | `./gradlew :server:bootJar` | `.\gradlew.bat :server:bootJar` |
 | Compilar y ejecutar pruebas unitarias | `./gradlew build` | `.\gradlew.bat build` |
 
-El cliente queda en `client/build/libs/sync-client.jar` y el servidor en `server/build/libs/sync-server.jar`. Cada JAR se ejecuta con Java 21. Si ya recibiste el JAR del cliente de una fuente de confianza, puedes pasar directamente al [registro](docs/cliente.md#registro).
+El cliente queda en `client/build/libs/team-sync.jar` y el servidor en `server/build/libs/sync-server.jar`. Cada JAR se ejecuta con Java 21. Si ya recibiste el JAR del cliente de una fuente de confianza, puedes pasar directamente al [registro](docs/cliente.md#registro).
 
 ### Demo local
 
@@ -116,6 +116,7 @@ Quien tiene una contraseña válida entra en el grupo sin aprobación por huella
 | SERVER_PORT | 8787 | Puerto HTTP del servidor |
 | SYNC_SERVER_HOME | ~/.sync-server | Bloqueo y, sin SYNC_CONFIG, identidades, permisos e invitaciones |
 | SYNC_CONFIG | Sin definir | Archivo de configuración declarativa. Activa el modo sin estado |
+| SYNC_ACTIVITY_LOG | false | Con true, registro de actividad por la salida estándar |
 | SYNC_ADMIN_FILE | SYNC_WEB_USER | Sin definir | Nombre de la cuenta de administración web |
 | SYNC_WEB_PASSWORD_HASH | Sin definir | Verificador generado con `deploy/web-hash.py` |
 | SERVER_ADDRESS | 127.0.0.1 | Dirección de escucha del servidor fuera de Docker |
@@ -125,9 +126,9 @@ Quien tiene una contraseña válida entra en el grupo sin aprobación por huella
 
 El panel permite guardar los tres valores de limpieza en caliente. Una vez guardados, retention.json tiene prioridad sobre las variables. El valor 0 en horas desactiva la categoría. Más detalles en [Límites y recuperación](docs/limites.md).
 
-Para automatizar usa los comandos del cliente `join` (alta interactiva), `run` (sin panel), `status` y `resolve "Documentos/plan.txt"` (con el agente detenido). Una edición simultánea conserva las variantes en el perfil privado bajo conflicts. Revisa las copias y respáldalas antes de resolver. Resolver elige el contenido actual, incluido el borrado si falta el archivo. Consulta [Protocolo](docs/protocolo.md).
+Para automatizar usa los comandos del cliente `join` (alta interactiva), `run` (sin panel), `status` y `resolve "Documentos/plan.txt"` (con el agente detenido). Una edición simultánea conserva las variantes junto al archivo, con .sync-conflict- en el nombre. Revisa las copias y respáldalas antes de resolver. Resolver elige el contenido actual, incluido el borrado si falta el archivo. Consulta [Protocolo](docs/protocolo.md).
 
-El cliente excluye nombres que empiezan por punto, node_modules y extensiones pem, key, p12, pfx, jks, part y tmp. Rechaza enlaces simbólicos y nombres incompatibles. No sincroniza carpetas vacías, permisos ni atributos especiales. No uses la misma carpeta con otro sincronizador. Evita secretos, rutas problemáticas entre plataformas y árboles grandes. El MVP usa hasta 64 identidades por historial.
+El cliente sincroniza todos los tipos de archivo, incluidos los que empiezan por punto. Cada equipo puede excluir lo que quiera desde la ruedita, en Exclude. Las carpetas, también vacías, se crean y se borran en todos los equipos; lo que borra otro equipo se guarda 30 días en la papelera del perfil. Los enlaces simbólicos y los nombres que Windows no admite se omiten y se avisan en la ventana. No sincroniza permisos ni atributos especiales. No uses la misma carpeta con otro sincronizador. Evita secretos, rutas problemáticas entre plataformas y árboles grandes. El MVP usa hasta 64 identidades por historial.
 
 ## API del servidor
 

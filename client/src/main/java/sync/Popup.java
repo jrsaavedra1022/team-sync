@@ -68,6 +68,11 @@ final class Popup extends JPanel {
   private final JTextField cacheHours = field(new JTextField(5));
   private final JTextField cleanMinutes = field(new JTextField(5));
   private final Message advancedNotice = new Message();
+  private final JTextField trashDays = field(new JTextField(5));
+  private final JTextArea rules = new JTextArea();
+  private final JButton issues = link("", () -> showProblems());
+  private final JTextArea issueList = new JTextArea();
+  private java.util.List<String> problems = java.util.List.of();
   private final JButton gear = link("", this::toggleSettings);
   private final JButton sync = button("Sync now");
   private final JLabel result = label(" ", 12, MUTED);
@@ -124,6 +129,8 @@ final class Popup extends JPanel {
     body.add(confirmView(), "confirm");
     body.add(advancedView(), "advanced");
     body.add(folderView(), "folder");
+    body.add(excludeView(), "exclude");
+    body.add(problemsView(), "problems");
     add(body, BorderLayout.CENTER);
 
     footer.setBackground(FOOTER);
@@ -148,7 +155,7 @@ final class Popup extends JPanel {
         switch (view) {
           case "login" -> error;
           case "settings" -> notice;
-          case "advanced" -> advancedNotice;
+          case "advanced", "exclude" -> advancedNotice;
           case "folder" -> folderNotice;
           default -> null;
         };
@@ -168,8 +175,9 @@ final class Popup extends JPanel {
           case "login" -> 510;
           case "folder" -> 560;
           case "settings" -> 470;
-          case "advanced" -> 390;
-          default -> 370;
+          case "advanced" -> 470;
+          case "exclude", "problems" -> 450;
+          default -> problems.isEmpty() ? 370 : 395;
         };
     baseHeight = height;
     fit();
@@ -181,7 +189,7 @@ final class Popup extends JPanel {
 
   void toggleSettings() {
     if (profile == null) return;
-    if (view.equals("settings") || view.equals("confirm") || view.equals("advanced")) {
+    if (!view.equals("main") && !view.equals("login") && !view.equals("folder")) {
       showView("main");
       return;
     }
@@ -202,34 +210,141 @@ final class Popup extends JPanel {
     partialHours.setText(String.valueOf(policy.partialHours()));
     cacheHours.setText(String.valueOf(policy.cacheHours()));
     cleanMinutes.setText(String.valueOf(policy.intervalMinutes()));
+    trashDays.setText(String.valueOf(settings.trashDays()));
     advancedNotice.setText("");
     showView("advanced");
   }
 
-  private JPanel tabs(boolean advanced) {
-    var general = button("General");
-    var other = button("Advanced");
-    (advanced ? general : other).setBackground(FIELD);
-    general.addActionListener(e -> showView("settings"));
-    other.addActionListener(e -> showAdvanced());
-    var bar = new JPanel(new GridLayout(1, 2, 4, 0));
+  private JPanel tabs(String current) {
+    var bar = new JPanel(new GridLayout(1, 3, 4, 0));
     bar.setOpaque(false);
-    bar.add(general);
-    bar.add(other);
+    for (String name : new String[] {"General", "Advanced", "Exclude"}) {
+      var tab = button(name);
+      tab.setBorder(new EmptyBorder(8, 2, 8, 2));
+      if (!name.equals(current)) tab.setBackground(FIELD);
+      tab.addActionListener(
+          e -> {
+            if (name.equals("General")) showView("settings");
+            else if (name.equals("Advanced")) showAdvanced();
+            else showExclude();
+          });
+      bar.add(tab);
+    }
     return bar;
+  }
+
+  private void showExclude() {
+    rules.setText(String.join("\n", Client.exclude));
+    rules.setCaretPosition(0);
+    advancedNotice.setText("");
+    showView("exclude");
+  }
+
+  private JPanel excludeView() {
+    var form = column();
+    form.setBorder(new EmptyBorder(0, 28, 10, 28));
+    add(form, tabs("Exclude"));
+    form.add(Box.createVerticalStrut(12));
+    var help =
+        label(
+            "<html><div style='text-align:center;width:200px'>Not synced on this computer, one per"
+                + " line:<br>*.tmp &nbsp; node_modules/ &nbsp; .env</div></html>",
+            12,
+            MUTED);
+    add(form, help);
+    form.add(Box.createVerticalStrut(8));
+    area(rules);
+    form.add(scroll(rules, 190));
+    form.add(Box.createVerticalStrut(10));
+    var store = button("Save");
+    store.addActionListener(e -> storeExclude());
+    add(form, store);
+    return form;
+  }
+
+  private void storeExclude() {
+    var now = Client.Settings.current();
+    var lines = rules.getText().lines().map(String::strip).filter(s -> !s.isEmpty()).toList();
+    var settings =
+        new Client.Settings(now.maxFileMiB(), now.checkSeconds(), lines, now.trashDays());
+    showView("main");
+    if (settings.equals(now)) return;
+    try {
+      Client.save(Client.SETTINGS, JSON.writeValueAsBytes(settings));
+    } catch (IOException e) {
+      result.setText("Could not save the settings");
+      return;
+    }
+    saved();
+    settings.use();
+    host.save(profile);
+  }
+
+  private void showProblems() {
+    issueList.setText(String.join("\n\n", problems));
+    issueList.setCaretPosition(0);
+    showView("problems");
+  }
+
+  private JPanel problemsView() {
+    var view = column();
+    view.setBorder(new EmptyBorder(4, 28, 10, 28));
+    add(view, label("Not synced", 18, TEXT));
+    view.add(Box.createVerticalStrut(10));
+    area(issueList);
+    issueList.setEditable(false);
+    issueList.setLineWrap(true);
+    issueList.setWrapStyleWord(true);
+    view.add(scroll(issueList, 270));
+    return view;
+  }
+
+  private static void area(JTextArea area) {
+    area.setBackground(FIELD);
+    area.setForeground(TEXT);
+    area.setCaretColor(TEXT);
+    area.setFont(new Font("Segoe UI", Font.PLAIN, 13));
+    area.setBorder(new EmptyBorder(6, 8, 6, 8));
+  }
+
+  private static JScrollPane scroll(JComponent content, int height) {
+    var scroll = new JScrollPane(content);
+    scroll.setBorder(BorderFactory.createLineBorder(FOOTER));
+    scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+    scroll.getVerticalScrollBar().setUI(new DarkScrollBar());
+    scroll.getVerticalScrollBar().setPreferredSize(new Dimension(8, 0));
+    scroll.getVerticalScrollBar().setUnitIncrement(14);
+    scroll.setPreferredSize(new Dimension(284, height));
+    scroll.setMaximumSize(new Dimension(284, height));
+    scroll.setAlignmentX(CENTER_ALIGNMENT);
+    return scroll;
+  }
+
+  private void openDeleted() {
+    try {
+      var bin = Files.createDirectories(HOME.resolve("deleted"));
+      Desktop.getDesktop().open(bin.toFile());
+    } catch (IOException | UnsupportedOperationException e) {
+      advancedNotice.setText("Deleted files are kept in " + HOME.resolve("deleted"));
+    }
   }
 
   private JPanel advancedView() {
     var form = column();
     form.setBorder(new EmptyBorder(0, 28, 10, 28));
-    add(form, tabs(true));
+    add(form, tabs("Advanced"));
     form.add(Box.createVerticalStrut(12));
     number(form, "Max file size (MB)", maxSize);
     number(form, "Full folder check every (s)", checkEvery);
     number(form, "Stale downloads (hours)", partialHours);
     number(form, "Unused cache (hours)", cacheHours);
     number(form, "Clean every (minutes)", cleanMinutes);
-    form.add(Box.createVerticalStrut(6));
+    number(form, "Keep deleted files (days)", trashDays);
+    var open = button("Open deleted files");
+    open.setBackground(FOOTER);
+    open.addActionListener(e -> openDeleted());
+    add(form, open);
+    form.add(Box.createVerticalStrut(8));
     var store = button("Save");
     store.addActionListener(e -> storeAdvanced());
     add(form, store);
@@ -254,7 +369,8 @@ final class Popup extends JPanel {
     Client.Settings settings;
     Retention policy;
     try {
-      settings = new Client.Settings(read(maxSize), read(checkEvery));
+      settings =
+          new Client.Settings(read(maxSize), read(checkEvery), Client.exclude, read(trashDays));
       policy = new Retention(read(partialHours), read(cacheHours), read(cleanMinutes));
     } catch (NumberFormatException e) {
       advancedNotice.setText("Use whole numbers only.");
@@ -313,7 +429,7 @@ final class Popup extends JPanel {
   private JPanel settingsView() {
     var form = column();
     form.setBorder(new EmptyBorder(0, 28, 10, 28));
-    add(form, tabs(false));
+    add(form, tabs("General"));
     form.add(Box.createVerticalStrut(8));
     row(form, label("Server", 12, MUTED), editServer);
     row(form, label("Device name", 12, MUTED), editName);
@@ -404,7 +520,7 @@ final class Popup extends JPanel {
       resultUntil = now + 5000;
       result.setText(
           state.equals("Connected to group")
-              ? "Done, all up to date"
+              ? "Refreshed with the other devices"
               : state.startsWith("Waiting")
                   ? "No other devices connected"
                   : "Could not sync");
@@ -412,7 +528,15 @@ final class Popup extends JPanel {
   }
 
   /** Refleja el estado del agente en el interruptor y los textos. */
-  void update(boolean attached, boolean paused, String state, int busy) {
+  void update(
+      boolean attached, boolean paused, String state, int busy, java.util.List<String> failing) {
+    if (!failing.equals(problems)) {
+      problems = failing;
+      issues.setText(
+          failing.size() == 1 ? "1 item not synced" : failing.size() + " items not synced");
+      issues.setVisible(!failing.isEmpty());
+      if (view.equals("main")) showView("main");
+    }
     boolean failed = state.startsWith("Authorization") || state.startsWith("Stopped");
     toggle.setEnabled(attached);
     toggle.setSelected(attached && !paused);
@@ -501,10 +625,18 @@ final class Popup extends JPanel {
     view.add(sync);
     view.add(Box.createVerticalStrut(6));
     view.add(result);
+    issues.setAlignmentX(CENTER_ALIGNMENT);
+    issues.setBackground(BACK);
+    issues.setForeground(ERROR);
+    issues.setVisible(false);
+    view.add(issues);
     return view;
   }
 
-  /** Abre el selector de carpetas dentro de la ventana, a partir de la ruta escrita. */
+  /**
+   * Abre el selector de Windows a partir de la ruta escrita. Si el equipo no lo permite, se usa el
+   * de la ventana.
+   */
   private void chooseFolder() {
     Path start = Path.of(System.getProperty("user.home"));
     try {
@@ -514,6 +646,38 @@ final class Popup extends JPanel {
     } catch (InvalidPathException e) {
       // Ruta a medio escribir: se empieza en la carpeta personal.
     }
+    if (!FolderDialog.available()) {
+      browseInside(start);
+      return;
+    }
+    Path from = start;
+    var window = SwingUtilities.getWindowAncestor(this);
+    // La ventana está siempre encima y taparía el diálogo.
+    if (window != null) window.setAlwaysOnTop(false);
+    enter.setEnabled(false);
+    new SwingWorker<java.util.Optional<Path>, Void>() {
+      protected java.util.Optional<Path> doInBackground() throws Exception {
+        return FolderDialog.pick(from);
+      }
+
+      protected void done() {
+        enter.setEnabled(true);
+        if (window != null) {
+          window.setAlwaysOnTop(true);
+          window.setVisible(true);
+          window.toFront();
+        }
+        try {
+          get().ifPresent(dir -> folder.setText(dir.toString()));
+        } catch (Exception e) {
+          System.err.println("Folder dialog: " + e.getCause());
+          browseInside(from);
+        }
+      }
+    }.execute();
+  }
+
+  private void browseInside(Path start) {
     browse(start);
     showView("folder");
   }

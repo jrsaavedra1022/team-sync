@@ -21,7 +21,7 @@ subprojects {
     test { useJUnitPlatform() }
     jar { enabled = false }
     bootJar {
-        archiveFileName = "sync-${project.name}.jar"
+        archiveFileName = project.name == 'client' ? "team-sync.jar" : "sync-${project.name}.jar"
         preserveFileTimestamps = false
         reproducibleFileOrder = true
     }

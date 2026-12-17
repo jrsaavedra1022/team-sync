@@ -16,6 +16,13 @@ final class Index {
 
   record Entry(String path, Set<Version> heads) {}
 
+  /** Una carpeta es una entrada cuya ruta acaba en "/". Todas comparten esta huella. */
+  static final String FOLDER = hash("team-sync:folder".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+  static boolean isFolder(String path) {
+    return path.endsWith("/");
+  }
+
   record Stamp(long nanos, long size, Object fileKey) {}
 
   record Journal(Entry before, Entry after) {}
@@ -24,14 +31,56 @@ final class Index {
   final String id;
   final ContentStore content;
   final Map<String, Entry> entries = new TreeMap<>();
+  final Exclusions excluded = new Exclusions(Client.exclude);
+  /** Entradas que aquí solo se conocen: están excluidas y su archivo no se toca. */
+  private final Set<String> detached = new TreeSet<>();
+  /** Lo que el recorrido no pudo leer. Se rehace en cada recorrido. */
+  final Map<String, String> blocked = new TreeMap<>();
+  /** Lo que falló al sincronizar, con su próximo reintento. */
+  final Map<String, Problem> problems = new TreeMap<>();
+  long revision;
+
+  record Activity(String action, String path, long time) {}
+
+  /** Lo hecho en este equipo que aún no se ha contado al servidor. Acotado y solo en memoria. */
+  final Deque<Activity> activity = new ArrayDeque<>();
+
+  private void record(Entry before, String path) {
+    if (!Client.reportActivity || path.contains(".sync-conflict-")) return;
+    String action =
+        main(entries.get(path)) == null ? "delete" : main(before) == null ? "create" : "update";
+    if (activity.size() >= 5000) activity.removeFirst();
+    activity.addLast(new Activity(action, path, System.currentTimeMillis()));
+  }
+  /** Milisegundos que tardó el último recorrido de la carpeta. */
+  long walkCost;
   final Map<String, Stamp> stamps = new HashMap<>();
   final Set<String> dirty = new HashSet<>();
   final Map<String, String> aliases = new HashMap<>();
   final Set<String> warnings = new TreeSet<>();
-  final Set<Path> watched = new HashSet<>();
+  final Map<Path, WatchKey> watched = new HashMap<>();
   final WatchService watcher = FileSystems.getDefault().newWatchService();
   long sequence;
   String summary;
+
+  record Problem(String message, long retryAt, long delay) {}
+
+  void fail(String path, Exception e) {
+    var before = problems.get(path);
+    long delay = before == null ? 15_000 : Math.min(before.delay * 2, 600_000);
+    String message =
+        e instanceof AccessDeniedException
+            ? "Access denied"
+            : e instanceof FileSystemException f && f.getReason() != null
+                ? f.getReason()
+                : e.getMessage();
+    if (before == null) System.out.println("Could not sync: " + path + " | " + message);
+    problems.put(path, new Problem(message, System.currentTimeMillis() + delay, delay));
+  }
+
+  boolean retryDue(long now) {
+    return problems.values().stream().anyMatch(p -> now >= p.retryAt);
+  }
 
   String summary() {
     if (summary == null) {
@@ -66,10 +115,13 @@ final class Index {
       for (Path f : files.filter(x -> x.toString().endsWith(".json")).toList()) {
         Entry e = JSON.readValue(f.toFile(), Entry.class);
         entries.put(e.path, e);
-        alias(e.path);
         for (var v : e.heads) sequence = Math.max(sequence, v.clock().getOrDefault(id, 0L));
       }
     }
+    loadExclusions();
+    for (var e : entries.values())
+      if (main(e) != null) aliases.put(e.path.toLowerCase(Locale.ROOT), e.path);
+    purge(Client.trashDays);
     if (Files.exists(journal)) {
       Journal j = JSON.readValue(journal.toFile(), Journal.class);
       String path = j.after.path;
@@ -80,6 +132,35 @@ final class Index {
       for (var v : j.after.heads) sequence = Math.max(sequence, v.clock().getOrDefault(id, 0L));
       Files.delete(journal);
     }
+  }
+
+  /**
+   * Lo recién excluido se conserva como dato sin tocar su archivo. Lo que deja de estar excluido se
+   * olvida: lo local vuelve a anunciarse y lo que falte se pide a los demás, sin borrar nada.
+   */
+  private void loadExclusions() throws IOException {
+    var file = HOME.resolve("excluded.json");
+    if (Files.exists(file))
+      detached.addAll(Arrays.asList(JSON.readValue(file.toFile(), String[].class)));
+    var counter = HOME.resolve("sequence");
+    if (Files.exists(counter))
+      sequence = Math.max(sequence, Long.parseLong(Files.readString(counter)));
+    boolean changed = false;
+    for (String path : List.copyOf(entries.keySet())) {
+      if (excluded.matches(path)) changed |= detached.add(path);
+      else if (detached.remove(path)) {
+        // El contador se guarda antes de borrar la entrada: nunca se reutiliza.
+        save(counter, Long.toString(sequence).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        Files.deleteIfExists(store.resolve(pathHash(path) + ".json"));
+        entries.remove(path);
+        changed = true;
+      }
+    }
+    if (changed) saveDetached();
+  }
+
+  private void saveDetached() throws IOException {
+    save(HOME.resolve("excluded.json"), JSON.writeValueAsBytes(detached));
   }
 
   void validateRoot() throws IOException {
@@ -96,13 +177,13 @@ final class Index {
       throw new IOException("Less than 128 MiB free. Sync stopped.");
   }
 
+  /** Solo lo que rompería la carpeta o no puede existir en Windows. Lo demás lo decide el usuario. */
   static boolean allowed(String s) {
     String n = s.toLowerCase(Locale.ROOT);
-    return !n.startsWith(".")
-        && !n.endsWith(".")
+    return !n.endsWith(".")
         && !n.endsWith(" ")
-        && !n.equals("node_modules")
-        && !n.matches(".*\\.(pem|key|p12|pfx|jks|part|tmp)")
+        && !n.equals(".sync-root")
+        && !n.startsWith(".sync-tmp-")
         && !n.matches("(con|prn|aux|nul|com[1-9]|lpt[1-9])(\\..*)?")
         && !n.isBlank()
         && n.length() <= 240
@@ -110,16 +191,27 @@ final class Index {
   }
 
   void alias(String name) throws IOException {
-    String old = aliases.putIfAbsent(name.toLowerCase(Locale.ROOT), name);
-    if (old != null && !old.equals(name))
-      throw new IOException("Uppercase/lowercase conflict: " + name);
+    String key = name.toLowerCase(Locale.ROOT), old = aliases.get(key);
+    if (old != null && !old.equals(name) && main(entries.get(old)) != null)
+      throw new IOException("Another file differs only in upper or lower case: " + old);
+    aliases.put(key, name);
+  }
+
+  private static final boolean WINDOWS = System.getProperty("os.name").startsWith("Windows");
+
+  /** Windows no distingue mayúsculas: solo cuenta si el nombre del disco es exactamente este. */
+  private static boolean exactName(Path f) throws IOException {
+    return !WINDOWS
+        || Files.notExists(f, LinkOption.NOFOLLOW_LINKS)
+        || f.toRealPath(LinkOption.NOFOLLOW_LINKS).toString().equals(f.toString());
   }
 
   Path checked(String name) throws IOException {
     if (name == null || name.length() > 1024 || !Normalizer.isNormalized(name, Normalizer.Form.NFC))
       throw new IOException("Invalid path");
     Path path = root;
-    for (String part : name.split("/", -1)) {
+    String plain = isFolder(name) ? name.substring(0, name.length() - 1) : name;
+    for (String part : plain.split("/", -1)) {
       if (!allowed(part)) throw new IOException("Path not allowed");
       path = path.resolve(part);
       if (Files.isSymbolicLink(path)) throw new IOException("Symbolic link rejected");
@@ -147,20 +239,50 @@ final class Index {
   void commit(Entry e, boolean announce) throws IOException {
     save(store.resolve(pathHash(e.path) + ".json"), JSON.writeValueAsBytes(e));
     summary = null;
+    revision++;
     entries.put(e.path, e);
     if (announce) dirty.add(e.path);
   }
 
   void archive(Entry e) throws IOException {
     var projection = view(e.heads);
-    if (!projection.copies().isEmpty() || projection.deleteConflict()) {
-      System.out.println("CONFLICT: " + e.path + " | copies in " + HOME.resolve("conflicts"));
-      for (var v : projection.copies()) {
-        String h = v.sha256().orElseThrow();
+    for (var v : projection.copies()) {
+      String h = v.sha256().orElseThrow();
+      if (!content.contains(h)) continue;
+      String name = conflictName(e.path, v);
+      // La copia de una copia no se encadena: se guarda en el perfil.
+      if (e.path.contains(".sync-conflict-") || !allowed(name.substring(name.lastIndexOf('/') + 1))) {
         var out = HOME.resolve("conflicts").resolve(pathHash(e.path)).resolve(h);
         if (!Files.exists(out)) content.publish(content.object(h), out, h);
+        continue;
+      }
+      // Si ya se creó alguna vez, aunque después se borrara, no se vuelve a crear.
+      if (entries.containsKey(name) || excluded.matches(name)) continue;
+      Path out = checked(name);
+      if (!Files.exists(out)) {
+        content.publish(content.object(h), out, h);
+        System.out.println("Conflict copy: " + name);
       }
     }
+  }
+
+  /** El mismo nombre en todos los equipos: sale de la versión que perdió. */
+  static String conflictName(String path, Version v) {
+    int slash = path.lastIndexOf('/'), dot = path.lastIndexOf('.');
+    if (dot <= slash + 1) dot = path.length();
+    String stamp =
+        java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
+            .withZone(java.time.ZoneOffset.UTC)
+            .format(java.time.Instant.ofEpochMilli(v.modifiedMs()));
+    String stem = path.substring(slash + 1, dot);
+    if (stem.length() > 160) stem = stem.substring(0, 160);
+    return path.substring(0, slash + 1)
+        + stem
+        + ".sync-conflict-"
+        + stamp
+        + "-"
+        + v.author().substring(0, Math.min(6, v.author().length()))
+        + path.substring(dot);
   }
 
   void resolve(String path) throws Exception {
@@ -175,7 +297,17 @@ final class Index {
   void local(String path, boolean resolve) throws Exception {
     Path f = checked(path);
     Entry old = entries.get(path);
-    boolean exists = !Files.notExists(f, LinkOption.NOFOLLOW_LINKS);
+    if (isFolder(path)) {
+      long before = revision;
+      folder(path, f, old);
+      if (revision != before) record(old, path);
+      return;
+    }
+    // Una carpeta con el mismo nombre significa que el archivo ya no está.
+    boolean exists =
+        !Files.notExists(f, LinkOption.NOFOLLOW_LINKS)
+            && !Files.isDirectory(f, LinkOption.NOFOLLOW_LINKS)
+            && exactName(f);
     if (exists && Files.size(f) > FILE_LIMIT) {
       warnings.add(path);
       stamps.remove(path);
@@ -183,7 +315,7 @@ final class Index {
       return;
     }
     warnings.remove(path);
-    String digest = readHash(f);
+    String digest = exists ? readHash(f) : null;
     if (!resolve && Objects.equals(digest, main(old))) return;
     if (digest != null) content.snapshot(f, digest);
     var bases = old == null ? Set.<Version>of() : old.heads;
@@ -194,79 +326,213 @@ final class Index {
     long mtime = exists ? Files.getLastModifiedTime(f).toMillis() : System.currentTimeMillis();
     var v = edit(bases, id, ++sequence, mtime, Optional.ofNullable(digest));
     commit(new Entry(path, Set.of(v)), true);
+    if (!Objects.equals(digest, main(old))) record(old, path);
   }
 
+  /** Anota que una carpeta se creó o se borró en este equipo. */
+  private void folder(String path, Path f, Entry old) throws IOException {
+    String now =
+        Files.isDirectory(f, LinkOption.NOFOLLOW_LINKS) && exactName(f) ? FOLDER : null;
+    if (Objects.equals(now, main(old))) return;
+    var bases = old == null ? Set.<Version>of() : old.heads;
+    var v = edit(bases, id, ++sequence, System.currentTimeMillis(), Optional.ofNullable(now));
+    commit(new Entry(path, Set.of(v)), true);
+  }
+
+  /**
+   * En Windows basta con vigilar la raíz. Vigilar cada subcarpeta la dejaría abierta e impediría
+   * renombrar o mover las carpetas que la contienen.
+   */
+  private static final boolean WHOLE_TREE = System.getProperty("os.name").startsWith("Windows");
+
+  private WatchKey register(Path dir) throws IOException {
+    WatchEvent.Kind<?>[] kinds = {
+      StandardWatchEventKinds.ENTRY_CREATE,
+      StandardWatchEventKinds.ENTRY_DELETE,
+      StandardWatchEventKinds.ENTRY_MODIFY
+    };
+    return WHOLE_TREE
+        ? dir.register(watcher, kinds, com.sun.nio.file.ExtendedWatchEventModifier.FILE_TREE)
+        : dir.register(watcher, kinds);
+  }
+
+  private void unwatch(Path dir) {
+    var key = watched.remove(dir);
+    if (key != null) key.cancel();
+  }
+
+  /** Si algo cambió desde la última consulta. Lo excluido no cuenta. */
   boolean events() {
     boolean changed = false;
     for (WatchKey k; (k = watcher.poll()) != null; ) {
-      changed = true;
       for (var ev : k.pollEvents()) {
-        if (ev.kind() == StandardWatchEventKinds.OVERFLOW) stamps.clear();
-        else if (ev.context() instanceof Path part) {
+        if (ev.context() instanceof Path part) {
           Path f = ((Path) k.watchable()).resolve(part);
-          stamps.remove(root.relativize(f).toString().replace(File.separatorChar, '/'));
+          String name = root.relativize(f).toString().replace(File.separatorChar, '/');
+          if (excluded.matches(name) || part.getFileName().toString().startsWith(".sync-tmp-"))
+            continue;
+          stamps.remove(name);
+          stamps.remove(name + "/");
         }
+        changed = true;
       }
       if (!k.reset()) watched.remove((Path) k.watchable());
     }
     return changed;
   }
 
-  void scan(boolean full) throws Exception {
+  private String relative(Path p) {
+    return Normalizer.normalize(
+        root.relativize(p).toString().replace(File.separatorChar, '/'), Normalizer.Form.NFC);
+  }
+
+  /**
+   * Recorre la carpeta leyendo solo nombres, fechas y tamaños. El contenido se lee únicamente de lo
+   * que cambió.
+   */
+  boolean scan() throws Exception {
     checkRoot();
+    long begin = System.currentTimeMillis();
     Map<String, Stamp> found = new TreeMap<>();
+    blocked.clear();
     Files.walkFileTree(
         root,
         new SimpleFileVisitor<>() {
           public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes a)
               throws IOException {
-            if (!root.equals(dir) && !allowed(dir.getFileName().toString()))
-              return FileVisitResult.SKIP_SUBTREE;
-            if (!watched.contains(dir)) {
-              dir.register(
-                  watcher,
-                  StandardWatchEventKinds.ENTRY_CREATE,
-                  StandardWatchEventKinds.ENTRY_DELETE,
-                  StandardWatchEventKinds.ENTRY_MODIFY);
-              watched.add(dir);
+            if (!root.equals(dir)) {
+              String path = relative(dir) + "/";
+              if (excluded.matches(path)) return FileVisitResult.SKIP_SUBTREE;
+              String problem =
+                  a.isOther()
+                      ? "Links and shortcuts to folders are not synced"
+                      : allowed(dir.getFileName().toString()) ? null : "Name not supported";
+              if (problem != null) {
+                // Las carpetas propias del cliente no son un problema.
+                if (!dir.getFileName().toString().startsWith(".sync-tmp-"))
+                  blocked.put(path, problem);
+                return FileVisitResult.SKIP_SUBTREE;
+              }
+              found.put(path, new Stamp(0, 0, a.fileKey()));
             }
+            if ((!WHOLE_TREE || root.equals(dir)) && !watched.containsKey(dir))
+              watched.put(dir, register(dir));
             return FileVisitResult.CONTINUE;
           }
 
-          public FileVisitResult visitFile(Path f, BasicFileAttributes a) throws IOException {
-            if (!allowed(f.getFileName().toString())) return FileVisitResult.CONTINUE;
-            if (!a.isRegularFile()) throw new IOException("Link or special file in the folder");
-            String path =
-                Normalizer.normalize(
-                    root.relativize(f).toString().replace(File.separatorChar, '/'),
-                    Normalizer.Form.NFC);
-            if (found.put(
-                    path,
-                    new Stamp(
-                        a.lastModifiedTime().to(java.util.concurrent.TimeUnit.NANOSECONDS),
-                        a.size(),
-                        a.fileKey()))
-                != null) throw new IOException("Unicode collision");
-            if (!Files.isSameFile(f, checked(path)))
-              throw new IOException("Incompatible Unicode path");
+          public FileVisitResult visitFile(Path f, BasicFileAttributes a) {
+            String name = f.getFileName().toString();
+            if (name.startsWith(".sync-tmp-") || f.equals(root.resolve(".sync-root")))
+              return FileVisitResult.CONTINUE;
+            String path = relative(f);
+            if (excluded.matches(path)) return FileVisitResult.CONTINUE;
+            if (!a.isRegularFile()) blocked.put(path, "Links and special files are not synced");
+            else if (!allowed(name)) blocked.put(path, "Name not supported");
+            else
+              found.put(
+                  path,
+                  new Stamp(
+                      a.lastModifiedTime().to(java.util.concurrent.TimeUnit.NANOSECONDS),
+                      a.size(),
+                      a.fileKey()));
+            return FileVisitResult.CONTINUE;
+          }
+
+          public FileVisitResult visitFileFailed(Path f, IOException e) throws IOException {
+            if (f.equals(root)) throw e;
+            // Borrado durante el recorrido: no es un problema.
+            if (!(e instanceof NoSuchFileException))
+              blocked.put(relative(f), "Could not be read");
             return FileVisitResult.CONTINUE;
           }
         });
     checkRoot();
+    long now = System.currentTimeMillis();
+    walkCost = now - begin;
+    // Indexar lleva tiempo: se hace por tandas para seguir atendiendo a los demás equipos.
+    long deadline = now + 1000;
+    boolean more = false;
+    // Primero lo que desapareció, del final al principio: el contenido antes que su carpeta.
+    var known = new ArrayList<>(entries.values());
+    Collections.reverse(known);
+    for (var e : known) {
+      if (!found.containsKey(e.path)
+          && main(e) != null
+          && !excluded.matches(e.path)
+          && !unreadable(e.path)) {
+        if (System.currentTimeMillis() > deadline) {
+          more = true;
+          break;
+        }
+        stamps.remove(e.path);
+        attempt(e.path, now);
+      }
+    }
     for (var item : found.entrySet()) {
       String path = item.getKey();
-      if (full || !item.getValue().equals(stamps.get(path))) {
-        local(path, false);
+      var problem = problems.get(path);
+      // Lo que el índice da por borrado se revisa siempre: una carpeta movida y devuelta conserva
+      // fechas y tamaños, y en Windows el aviso del sistema no nombra lo que lleva dentro.
+      if (!item.getValue().equals(stamps.get(path))
+          || (problem == null ? main(entries.get(path)) == null : now >= problem.retryAt)) {
+        if (more || System.currentTimeMillis() > deadline) {
+          more = true;
+          break;
+        }
+        attempt(path, now);
         stamps.put(path, item.getValue());
       }
     }
-    for (var e : List.copyOf(entries.values())) {
-      if (!found.containsKey(e.path) && main(e) != null) {
-        stamps.remove(e.path);
-        local(e.path, false);
-      }
-    }
     warnings.retainAll(found.keySet());
+    problems.keySet().removeIf(p -> !found.containsKey(p) && !entries.containsKey(p));
+    return more;
+  }
+
+  /** Un archivo que falla no detiene a los demás. */
+  private void attempt(String path, long now) throws Exception {
+    try {
+      local(path, false);
+      problems.remove(path);
+    } catch (IOException e) {
+      checkRoot();
+      fail(path, e);
+    }
+  }
+
+  /** Lo que no se pudo leer no se da por borrado. */
+  private boolean unreadable(String path) {
+    for (String b : blocked.keySet())
+      if (path.equals(b) || path.startsWith(b.endsWith("/") ? b : b + "/")) return true;
+    return false;
+  }
+
+  private Path trash() {
+    return HOME.resolve("deleted").resolve(Long.toString(System.currentTimeMillis()));
+  }
+
+  /** Lo borrado por otro equipo se aparta aquí en lugar de desaparecer. */
+  private void discard(Path file, Path bin) throws IOException {
+    Path target = bin.resolve(root.relativize(file).toString());
+    Files.createDirectories(target.getParent());
+    Files.move(file, target, StandardCopyOption.REPLACE_EXISTING);
+  }
+
+  /** Vacía de la papelera lo que tenga más de {@code days} días. Con 0 no se vacía nunca. */
+  static void purge(int days) {
+    var bin = HOME.resolve("deleted");
+    if (days == 0 || !Files.isDirectory(bin)) return;
+    long limit = System.currentTimeMillis() - days * 86_400_000L;
+    try (var folders = Files.newDirectoryStream(bin)) {
+      for (Path folder : folders) {
+        String name = folder.getFileName().toString();
+        if (!name.matches("\\d{1,18}") || Long.parseLong(name) >= limit) continue;
+        try (var walk = Files.walk(folder)) {
+          for (Path p : walk.sorted(Comparator.reverseOrder()).toList()) Files.delete(p);
+        }
+      }
+    } catch (IOException e) {
+      System.err.println("Could not empty old deleted files. It will be retried.");
+    }
   }
 
   // Devuelve solo los hashes que deben solicitarse al par.
@@ -282,11 +548,26 @@ final class Index {
       if (v.clock().size() > 64
           || v.clock().keySet().stream().anyMatch(k -> !k.matches("[a-f0-9]{64}"))
           || v.clock().getOrDefault(id, 0L) > sequence) throw new IOException("Invalid clock");
-    local(path, false);
+    if (excluded.matches(path)) {
+      // Se conoce para que los equipos coincidan, pero aquí no se descarga ni se toca.
+      var merged = merge(old == null ? Set.of() : old.heads, incoming.heads);
+      if (old == null || !merged.equals(old.heads)) {
+        if (detached.add(path)) saveDetached();
+        commit(new Entry(path, merged), !merged.equals(incoming.heads));
+      }
+      return Set.of();
+    }
+    boolean folder = isFolder(path);
+    // Una carpeta nueva para este equipo se adopta tal cual, sin crear una versión propia.
+    if (!folder || old != null) local(path, false);
     if (warnings.contains(path)) return Set.of();
     old = entries.get(path);
     var merged = merge(old == null ? Set.of() : old.heads, incoming.heads);
     if (old != null && merged.equals(old.heads)) return Set.of();
+    if (folder) {
+      receiveFolder(path, f, new Entry(path, merged), old, !merged.equals(incoming.heads));
+      return Set.of();
+    }
     Set<String> need = new HashSet<>();
     for (Version v : merged) v.sha256().filter(h -> !content.contains(h)).ifPresent(need::add);
     if (!need.isEmpty()) return need;
@@ -299,11 +580,19 @@ final class Index {
       }
     }
     archive(next);
+    if (Files.isDirectory(f, LinkOption.NOFOLLOW_LINKS)) return Set.of();
     if (!Objects.equals(main(next), main(old))) {
       if (!Objects.equals(readHash(f), main(old))) return Set.of();
       save(journal, JSON.writeValueAsBytes(new Journal(old, next)));
-      if (main(next) == null) Files.deleteIfExists(f);
-      else {
+      if (main(next) == null) {
+        if (Files.exists(f) && exactName(f))
+          try {
+            discard(f, trash());
+          } catch (IOException e) {
+            Files.deleteIfExists(journal);
+            throw e;
+          }
+      } else {
         Files.createDirectories(f.getParent());
         checked(path);
         String previous = main(old);
@@ -321,12 +610,111 @@ final class Index {
           stamps.remove(path);
           local(path, false);
           return Set.of();
+        } catch (IOException e) {
+          // Por ejemplo, el archivo está abierto en otro programa: se reintenta más tarde.
+          Files.deleteIfExists(journal);
+          throw e;
         }
       }
       System.out.println("Applied: " + path);
     }
-    commit(next, true);
+    // Lo recibido tal cual no se reenvía: quien lo cambió ya avisa a todos. Con veinte equipos,
+    // ese eco multiplicaba cada cambio por veinte. Lo que se pierda lo repone el resumen periódico.
+    commit(next, !merged.equals(incoming.heads));
     Files.deleteIfExists(journal);
     return Set.of();
+  }
+
+  private void receiveFolder(String path, Path f, Entry next, Entry old, boolean announce)
+      throws IOException {
+    var projection = view(next.heads);
+    // Borrado claro: se borra con todo. Si choca con un cambio que quien borró no había visto, solo
+    // se borra cuando está vacía.
+    boolean gone =
+        projection.main().isEmpty() || (projection.deleteConflict() && isEmpty(f));
+    if (!gone) {
+      // Si todavía hay un archivo con ese nombre, se reintenta cuando llegue su borrado.
+      if (Files.isRegularFile(f, LinkOption.NOFOLLOW_LINKS)) return;
+      Files.createDirectories(f);
+      checked(path);
+    } else if (Files.isDirectory(f, LinkOption.NOFOLLOW_LINKS) && exactName(f)) {
+      // Los borrados de sus archivos llegan antes que el de la carpeta. Si aún queda alguno de los
+      // que se sincronizan, quien borró no lo conocía: no se toca. Cuando lo reciba, la carpeta
+      // volverá a existir para todos.
+      if (hasSyncedFiles(f)) {
+        stamps.remove(path);
+        return;
+      }
+      try {
+        remove(f);
+      } catch (IOException e) {
+        // Por ejemplo, un archivo abierto en otro programa: se reintenta más tarde.
+        stamps.remove(path);
+        throw e;
+      }
+    }
+    if (!Objects.equals(main(next), main(old))) System.out.println("Applied: " + path);
+    commit(next, announce);
+    // Deja constancia del borrado por encima de todas las versiones.
+    if (gone) folder(path, f, next);
+  }
+
+  private boolean hasSyncedFiles(Path dir) throws IOException {
+    var found = new boolean[1];
+    Files.walkFileTree(
+        dir,
+        new SimpleFileVisitor<>() {
+          public FileVisitResult preVisitDirectory(Path sub, BasicFileAttributes a) {
+            return a.isOther() || excluded.matches(relative(sub) + "/")
+                ? FileVisitResult.SKIP_SUBTREE
+                : FileVisitResult.CONTINUE;
+          }
+
+          public FileVisitResult visitFile(Path file, BasicFileAttributes a) {
+            String name = file.getFileName().toString();
+            if (!a.isRegularFile() || !allowed(name) || excluded.matches(relative(file)))
+              return FileVisitResult.CONTINUE;
+            found[0] = true;
+            return FileVisitResult.TERMINATE;
+          }
+        });
+    return found[0];
+  }
+
+  private static boolean isEmpty(Path dir) throws IOException {
+    if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) return true;
+    try (var inside = Files.list(dir)) {
+      return inside.findAny().isEmpty();
+    }
+  }
+
+  /** Borra una carpeta. Lo que quede dentro, que no se sincroniza, va a la papelera. */
+  private void remove(Path folder) throws IOException {
+    Path bin = trash();
+    Files.walkFileTree(
+        folder,
+        new SimpleFileVisitor<>() {
+          public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes a)
+              throws IOException {
+            // Una unión de Windows: se quita el enlace, nunca lo que hay al otro lado.
+            if (!a.isOther()) return FileVisitResult.CONTINUE;
+            Files.delete(dir);
+            return FileVisitResult.SKIP_SUBTREE;
+          }
+
+          public FileVisitResult visitFile(Path file, BasicFileAttributes a) throws IOException {
+            if (a.isRegularFile()) discard(file, bin);
+            else Files.delete(file);
+            return FileVisitResult.CONTINUE;
+          }
+
+          public FileVisitResult postVisitDirectory(Path dir, IOException error)
+              throws IOException {
+            if (error != null) throw error;
+            unwatch(dir);
+            Files.delete(dir);
+            return FileVisitResult.CONTINUE;
+          }
+        });
   }
 }

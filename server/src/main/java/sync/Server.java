@@ -376,9 +376,27 @@ public class Server implements WebSocketConfigurer {
             System.currentTimeMillis()));
   }
 
+  @PostMapping("/v1/me/activity")
+  void activity(
+      @RequestHeader("Authorization") String h, @RequestBody List<ActivityLog.Event> events) {
+    var d = device(h);
+    check(ActivityLog.ENABLED && d.approved, HttpStatus.FORBIDDEN);
+    check(ActivityLog.valid(events), HttpStatus.BAD_REQUEST);
+    String user = d.name, name = d.name;
+    if (Config.enabled()) {
+      // Con usuarios, el nombre del equipo solo se conoce mientras está conectado.
+      var session = online.get(d.id);
+      name = session == null ? "" : deviceOf(session).name;
+    }
+    ActivityLog.add(user, name, d.group, events);
+  }
+
   @GetMapping("/v1/me")
-  Map<String, Object> me(@RequestHeader("Authorization") String h) {
+  Map<String, Object> me(
+      @RequestHeader("Authorization") String h, jakarta.servlet.http.HttpServletResponse response) {
     var me = device(h);
+    // En una cabecera para que los clientes anteriores no se vean afectados.
+    if (ActivityLog.ENABLED) response.setHeader("X-Sync-Activity", "on");
     return Map.of(
         "id",
         me.id,

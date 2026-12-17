@@ -251,7 +251,8 @@ final class Tray implements AutoCloseable, Popup.Host {
     toggle.setEnabled(a != null);
     now.setEnabled(a != null && !paused);
     icon.setToolTip("Team Sync · " + text);
-    popup.update(a != null, paused, state, a == null ? 0 : a.busy);
+    popup.update(
+        a != null, paused, state, a == null ? 0 : a.busy, a == null ? java.util.List.of() : a.problems);
     if (mood != Mood.BUSY && mood == shown) return;
     shown = mood;
     icon.setImage(image(mood.color, 64, Math.toRadians(frame * 30)));

@@ -35,7 +35,7 @@ with tempfile.TemporaryDirectory() as tmp:
         url = "http://127.0.0.1:" + str(sock.getsockname()[1])
     relay = subprocess.Popen(java + [base / "server/build/libs/sync-server.jar",
                              "--server.port=" + url.split(":")[-1]], env=env)
-    client = subprocess.Popen(java + [base / "client/build/libs/sync-client.jar", "web"],
+    client = subprocess.Popen(java + [base / "client/build/libs/team-sync.jar", "web"],
                               stdout=subprocess.PIPE, text=True, env=env)
 
     def call(path, token, body=None, origin=None):

@@ -58,10 +58,18 @@ public class Client {
               "sync.max-file-mib", System.getenv().getOrDefault("SYNC_MAX_FILE_MIB", "500")));
   /** Cada cuántos segundos se relee la carpeta entera. Los avisos del sistema son inmediatos. */
   static volatile int checkSeconds = 3600;
+  /** Reglas de lo que este equipo no sincroniza. Por defecto ninguna. */
+  static volatile List<String> exclude = List.of();
+  /** Días que se guarda lo borrado por otros equipos. Con 0 no se borra nunca. */
+  static volatile int trashDays = 30;
 
   /** Ajustes guardados desde la ventana. Tienen prioridad sobre las variables de arranque. */
-  record Settings(int maxFileMiB, int checkSeconds) {
+  record Settings(int maxFileMiB, int checkSeconds, List<String> exclude, Integer trashDays) {
     Settings {
+      exclude = exclude == null ? List.of() : List.copyOf(exclude);
+      if (trashDays == null) trashDays = 30;
+      if (trashDays < 0 || trashDays > 3650)
+        throw new IllegalArgumentException("Keep deleted files between 0 and 3650 days.");
       if (maxFileMiB < 1 || maxFileMiB > 4096)
         throw new IllegalArgumentException("Max size must be between 1 and 4096 MB.");
       if (checkSeconds < 10 || checkSeconds > 3600)
@@ -69,12 +77,18 @@ public class Client {
     }
 
     static Settings current() {
-      return new Settings((int) (FILE_LIMIT / ContentStore.MIB), Client.checkSeconds);
+      return new Settings(
+          (int) (FILE_LIMIT / ContentStore.MIB),
+          Client.checkSeconds,
+          Client.exclude,
+          Client.trashDays);
     }
 
     void use() {
       FILE_LIMIT = maxFileMiB * ContentStore.MIB;
       Client.checkSeconds = checkSeconds;
+      Client.exclude = exclude;
+      Client.trashDays = trashDays;
     }
   }
 
@@ -144,6 +158,9 @@ public class Client {
         .timeout(Duration.ofSeconds(20));
   }
 
+  /** El servidor pide que se le cuente lo que se crea, cambia o borra. */
+  static volatile boolean reportActivity;
+
   static Me me(Profile p) throws Exception {
     var r =
         HTTP.send(
@@ -155,6 +172,7 @@ public class Client {
     if (r.statusCode() != 200) throw new IOException("Server HTTP " + r.statusCode());
     var me = JSON.readValue(r.body(), Me.class);
     if (!me.id.equals(p.id())) throw new SecurityException("Unexpected identity");
+    reportActivity = r.headers().firstValue("X-Sync-Activity").isPresent();
     return me;
   }
 
@@ -323,7 +341,7 @@ public class Client {
     for (var item :
         List.of(
             "client.json", "index", "objects", "partial", "pending.json", "conflicts",
-            "status.json", "account")) {
+            "status.json", "account", "excluded.json", "sequence")) {
       var from = HOME.resolve(item);
       if (Files.exists(from)) Files.move(from, backup.resolve(item));
     }

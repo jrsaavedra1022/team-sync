@@ -18,7 +18,7 @@ from lab_env import lab_env
 
 base = Path(__file__).resolve().parents[1]
 server = base / "server/build/libs/sync-server.jar"
-client = base / "client/build/libs/sync-client.jar"
+client = base / "client/build/libs/team-sync.jar"
 with socket.socket() as s:
     s.bind(("127.0.0.1", 0))
     port = s.getsockname()[1]
@@ -360,7 +360,10 @@ with tempfile.TemporaryDirectory() as folder:
             lambda: (
                 all(
                     {path(i).read_text()}
-                    | {p.read_text() for p in (root / i / "conflicts").glob("*/*")}
+                    | {
+                        p.read_text()
+                        for p in path(i).parent.glob(path(i).stem + ".sync-conflict-*")
+                    }
                     == {"ramaB", "ramaC"}
                     for i in "BC"
                 )

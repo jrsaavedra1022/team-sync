@@ -87,3 +87,9 @@ Usa un proxy o Ingress HTTPS con certificado válido para Java y soporte de Upgr
 Usa un dominio exclusivo. Ajusta hosts y gateways en [el ejemplo de VirtualService](../deploy/istio/virtual-service.yaml). El Gateway termina TLS con un certificado válido y el Service recibe HTTP. Aplica el ejemplo solo si dispones de Istio y de un Gateway HTTPS propio. La ruta WebSocket usa un tiempo de espera ilimitado.
 
 En modo sin estado, el usuario y el verificador PBKDF2-SHA256 de 600 000 iteraciones del administrador van en el bloque `admin` del archivo de configuración. En el modo anterior se usan `SYNC_WEB_USER` y `SYNC_WEB_PASSWORD_HASH`. Si omites ambos, el panel rechaza el inicio de sesión. Si defines solo uno, falla el arranque. Reinicia el servidor al cambiar la cuenta del administrador. Nunca publiques un Secret real en Git. El inicio de sesión devuelve una credencial de 30 minutos por pestaña. Se admiten hasta 32 sesiones y ocho fallos de acceso por minuto por servidor. Cierra sesión para invalidar el acceso de la pestaña.
+
+## Registro de actividad
+
+Con `SYNC_ACTIVITY_LOG=true` el servidor escribe por la salida estándar una línea JSON por cada archivo o carpeta creado, cambiado o borrado, con usuario, equipo, grupo, ruta y hora, para recogerla con Loki y verla en Grafana. Un cambio de nombre aparece como borrado y creación.
+
+Al activarlo, el servidor **conoce los nombres de archivos y carpetas** (nunca su contenido); avisa a tu equipo. Lo informa cada cliente, así que solo aparecen los clientes actualizados y no sirve como auditoría inviolable: un cliente modificado podría callar o mentir, y lo pendiente de enviar se pierde si el cliente se cierra.

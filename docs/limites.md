@@ -11,20 +11,20 @@ Con el agente detenido, usa una de estas variantes desde la carpeta de los JAR. 
 **Cualquier sistema con Java 21**
 
 ```sh
-java -Dsync.max-file-mib=250 -jar sync-client.jar run
+java -Dsync.max-file-mib=250 -jar team-sync.jar run
 ```
 
 **Bash o zsh**
 
 ```sh
-SYNC_MAX_FILE_MIB=250 java -jar sync-client.jar run
+SYNC_MAX_FILE_MIB=250 java -jar team-sync.jar run
 ```
 
 **PowerShell**
 
 ```powershell
 $env:SYNC_MAX_FILE_MIB = "250"
-java -jar sync-client.jar run
+java -jar team-sync.jar run
 ```
 
 Se permiten enteros del 1 al 4096. La propiedad JVM tiene prioridad sobre la variable de entorno. Ambas se leen al arrancar. En un servicio, guarda la variable en su configuración para que persista en el siguiente arranque. Si no se proporciona ninguna se aplican 500 MiB. Un valor inválido impide iniciar el cliente. El relé no necesita conocer el límite ni tener espacio para toda la transferencia.
@@ -33,7 +33,7 @@ Para enviar 250 MiB configura al menos ese valor en ambos equipos. Si el emisor 
 
 ## Comprobar el progreso
 
-Ejecuta `java -jar sync-client.jar status` desde otra terminal con el mismo perfil. Los contadores se actualizan aproximadamente cada tres segundos cuando hay conexión. El informe local puede ser anterior al último corte. La consulta de pares requiere el servidor disponible.
+Ejecuta `java -jar team-sync.jar status` desde otra terminal con el mismo perfil. Los contadores se actualizan aproximadamente cada tres segundos cuando hay conexión. El informe local puede ser anterior al último corte. La consulta de pares requiere el servidor disponible.
 
 | Campo local | Interpretación |
 | --- | --- |

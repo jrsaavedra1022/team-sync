@@ -17,22 +17,22 @@ Elige los comandos de tu sistema desde la raíz del proyecto.
 
 ```sh
 ./gradlew :client:bootJar
-java -jar client/build/libs/sync-client.jar
+java -jar client/build/libs/team-sync.jar
 ```
 
 **Windows**
 
 ```powershell
 .\gradlew.bat :client:bootJar
-java -jar .\client\build\libs\sync-client.jar
+java -jar .\client\build\libs\team-sync.jar
 ```
 
-Para distribuir el cliente, copia únicamente `sync-client.jar` a una máquina con Java 21. Cada equipo debe generar su propia identidad. Nunca copies `client.json` ni el directorio privado de otro participante.
+Para distribuir el cliente, copia únicamente `team-sync.jar` a una máquina con Java 21. Cada equipo debe generar su propia identidad. Nunca copies `client.json` ni el directorio privado de otro participante.
 
 ## Registro
 
-1. Si recibiste el JAR, ábrelo con doble clic o ejecuta `java -jar sync-client.jar` desde su directorio. Aparece el icono junto al reloj y, si todavía no hay perfil, la ventana de acceso.
-2. Sin bandeja del sistema, o si lo arrancas con `java -jar sync-client.jar web`, abre el enlace completo que imprime el cliente. Es privado, funciona en ese equipo y cambia al reiniciar. El panel de administración del servidor tiene otra dirección.
+1. Si recibiste el JAR, ábrelo con doble clic o ejecuta `java -jar team-sync.jar` desde su directorio. Aparece el icono junto al reloj y, si todavía no hay perfil, la ventana de acceso.
+2. Sin bandeja del sistema, o si lo arrancas con `java -jar team-sync.jar web`, abre el enlace completo que imprime el cliente. Es privado, funciona en ese equipo y cambia al reiniciar. El panel de administración del servidor tiene otra dirección.
 3. Introduce la dirección base del servidor, por ejemplo `https://sync.example.org`, un nombre para este equipo y la ruta absoluta de una carpeta nueva. Elige una ubicación independiente del repositorio, del perfil y de otros sincronizadores. Si la carpeta contiene archivos compatibles, se compartirán con todo el grupo.
 4. Escribe tu usuario y tu contraseña, confirma el alcance y pulsa **Sign in** (en el panel web, **Link device**). Con el servidor sin estado el equipo queda vinculado al instante. Por terminal, `join` pide el código de invitación: pulsa Intro para dejarlo vacío y escribir usuario y contraseña.
 5. Con el modo de invitaciones, pega el código en lugar de usuario y contraseña y compara la huella completa con el administrador hasta que apruebe el equipo. Después deja el agente activo y comprueba que hay otro equipo conectado al mismo grupo.
@@ -43,7 +43,7 @@ El administrador determina el grupo al emitir la invitación. Cada perfil sincro
 
 ## Icono en la bandeja
 
-`java -jar sync-client.jar`, o `tray`, añade un icono junto al reloj (barra de menú en macOS) y no usa el navegador. Un clic abre una ventana pequeña:
+`java -jar team-sync.jar`, o `tray`, añade un icono junto al reloj (barra de menú en macOS) y no usa el navegador. Un clic abre una ventana pequeña:
 
 - Sin perfil, pide servidor, nombre del equipo, carpeta, usuario y contraseña. También admite un código de invitación.
 - Con perfil, muestra un interruptor para conectar y desconectar y, debajo, **Sync now**.
@@ -53,12 +53,20 @@ El color del icono indica el estado: azul conectado (gira mientras transfiere), 
 
 - **Sync now** adelanta el escaneo completo de la carpeta, envía el resumen a los pares conectados y, si no había conexión, salta la espera del reintento. Sin otro equipo conectado no hay con quién sincronizar y el estado será "Esperando otros equipos".
 - **Disconnect** cierra la conexión y deja de vigilar la carpeta. Al conectar se reconcilian los cambios de ambos lados, y los borrados hechos mientras tanto se propagan igual que cualquier otro.
-- Es el modo por defecto. Para usar el panel en el navegador, ejecuta `java -jar sync-client.jar web`. Si tu sistema no tiene bandeja, el cliente lo indica y continúa así.
+- Es el modo por defecto. Para usar el panel en el navegador, ejecuta `java -jar team-sync.jar web`. Si tu sistema no tiene bandeja, el cliente lo indica y continúa así.
 - En Linux la bandeja depende del escritorio. En GNOME suele requerir una extensión de indicadores.
 
 ## Redes de empresa, VPN y proxy
 
-El cliente usa el proxy configurado en Windows o macOS y confía en los certificados instalados en el sistema, además de los de Java. Así funciona con VPN o proxies que inspeccionan HTTPS. Al activar o quitar la VPN puede tardar alrededor de un minuto en reconectar; **Sync now** adelanta el reintento. No admite proxies que pidan usuario y contraseña. Para indicar un proxy a mano usa `java -Dhttps.proxyHost=proxy.empresa -Dhttps.proxyPort=8080 -jar sync-client.jar`.
+El cliente usa el proxy configurado en Windows o macOS y confía en los certificados instalados en el sistema, además de los de Java. Así funciona con VPN o proxies que inspeccionan HTTPS. Al activar o quitar la VPN puede tardar alrededor de un minuto en reconectar; **Sync now** adelanta el reintento. No admite proxies que pidan usuario y contraseña. Para indicar un proxy a mano usa `java -Dhttps.proxyHost=proxy.empresa -Dhttps.proxyPort=8080 -jar team-sync.jar`.
+
+**Sync now** relee la carpeta completa e intercambia todo el índice con los equipos conectados.
+
+## Qué se sincroniza
+
+Todo, también los archivos que empiezan por punto. En la ruedita, **Exclude** permite escribir lo que este equipo no quiere enviar ni recibir, una regla por línea: `*.tmp`, `node_modules/`, `.env`, `/borradores`. Excluir algo no lo borra en ningún equipo. Si compartes un repositorio de Git, conviene excluir `.git/`.
+
+Si dos equipos cambian el mismo archivo sin haberse visto, gana el más reciente y el otro queda al lado como `nombre.sync-conflict-fecha-equipo.ext`. Lo que borra otro equipo se guarda en la papelera del perfil (**Advanced > Open deleted files**) los días que indiques.
 
 ## Comprobar la sincronización
 
@@ -71,23 +79,23 @@ Cerrar el navegador deja el agente activo. Si lo lanzaste en la terminal, Ctrl+C
 El perfil predeterminado se guarda en `.sync-client` dentro del directorio personal. Para un segundo grupo, abre otra terminal, elige una carpeta compartida distinta y establece un perfil nuevo antes de arrancar. Usa la misma variable en cada inicio posterior. El puerto automático evita colisiones entre paneles.
 
 ```sh
-SYNC_CLIENT_HOME="$HOME/.sync-client-proyecto" java -jar client/build/libs/sync-client.jar
+SYNC_CLIENT_HOME="$HOME/.sync-client-proyecto" java -jar client/build/libs/team-sync.jar
 ```
 
 ```powershell
 $env:SYNC_CLIENT_HOME = Join-Path $HOME ".sync-client-proyecto"
-java -jar .\client\build\libs\sync-client.jar
+java -jar .\client\build\libs\team-sync.jar
 ```
 
 ## Conflictos
 
-El cliente conserva las ramas concurrentes en el índice. Las copias alternativas quedan bajo `conflicts` en el perfil. El nombre de su subdirectorio es el SHA-256 de la ruta relativa en UTF-8, con barras `/`. Los JSON de `index` permiten identificar la ruta y las huellas de contenido. Consulta la [regla de selección](protocolo.md#ediciones-simultáneas).
+El cliente conserva las ramas concurrentes en el índice. Las copias alternativas quedan junto al archivo, con `.sync-conflict-` en el nombre, y se sincronizan como cualquier otro. La copia de una copia queda bajo `conflicts` en el perfil. Los JSON de `index` permiten identificar la ruta y las huellas de contenido. Consulta la [regla de selección](protocolo.md#ediciones-simultáneas).
 
 Antes de resolver, respalda todas las variantes fuera de la carpeta compartida. Detén el cliente de ese perfil y prepara el archivo que quieres conservar en la ruta original. Si falta, resolver confirma el borrado. Desde la raíz del repositorio ejecuta lo siguiente con la ruta relativa correcta y el mismo perfil.
 
 ```sh
-java -jar client/build/libs/sync-client.jar resolve "Documentos/plan.txt"
-java -jar client/build/libs/sync-client.jar
+java -jar client/build/libs/team-sync.jar resolve "Documentos/plan.txt"
+java -jar client/build/libs/team-sync.jar
 ```
 
 ## Si algo falla
@@ -102,4 +110,4 @@ java -jar client/build/libs/sync-client.jar
 | Archivo omitido | Revisa el límite en ambos equipos, el espacio libre y las exclusiones del [README](../README.md#configuración-y-operación). |
 | Falta la carpeta o el marcador | Comprueba el montaje y restaura la carpeta correcta con su `.sync-root`. No crees un marcador vacío. |
 
-Para revisar el estado usa `java -jar client/build/libs/sync-client.jar status` con el mismo perfil. Consulta [límites y limpieza](limites.md) y [seguridad](../SECURITY.md).
+Para revisar el estado usa `java -jar client/build/libs/team-sync.jar status` con el mismo perfil. Consulta [límites y limpieza](limites.md) y [seguridad](../SECURITY.md).

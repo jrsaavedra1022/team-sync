@@ -21,7 +21,7 @@ jobs:
       - name: Verify client-only instructions
         run: |
           ./gradlew :client:bootJar
-          java -jar client/build/libs/sync-client.jar help
+          java -jar client/build/libs/team-sync.jar help
           test ! -e server/build/libs/sync-server.jar
       - name: Compile, test and package
         run: ./gradlew build

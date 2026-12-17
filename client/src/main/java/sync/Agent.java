@@ -9,6 +9,8 @@ import java.nio.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.time.*;
+import java.util.stream.Stream;
+import java.util.function.Predicate;
 import java.util.*;
 import java.util.concurrent.*;
 import javax.crypto.*;
@@ -23,7 +25,7 @@ final class Agent {
   }
 
   static final int WINDOW = 4;
-  static final int MAX_ACTIVE = 2;
+  static final int MAX_ACTIVE = 8;
 
   static final class Transfer {
     final Index.Entry entry;
@@ -50,12 +52,31 @@ final class Agent {
   final Map<Request, Transfer> active = new LinkedHashMap<>();
   final Map<String, String> oversized = new TreeMap<>();
   long blocksReceived, resumedBytes;
-  final BlockingQueue<byte[]> inbox = new ArrayBlockingQueue<>(12);
+  /**
+   * Lo recibido espera aquí, con un tope de memoria. Leer no puede depender de que este equipo
+   * termine de enviar: con muchos equipos se esperaban unos a otros hasta cortarse la conexión.
+   */
+  final BlockingQueue<byte[]> inbox = new LinkedBlockingQueue<>();
+
+  private static final int INBOX_BYTES = 12 * 1024 * 1024;
+  private final Semaphore space = new Semaphore(INBOX_BYTES);
   WebSocket socket;
   long nextStats, nextScan, fullScan, nextPeers, nextFull, nextReport, nextPing;
   volatile String state = "";
   /** Controles manuales, usados por el icono de bandeja y por el panel local. */
   volatile boolean paused, syncNow;
+  private boolean refresh;
+  private long lastScan;
+  private boolean changed;
+  /** Entradas pendientes de anunciar a cada par. Repetir un anuncio no alarga la cola. */
+  private final Map<String, LinkedHashSet<String>> outbox = new HashMap<>();
+  /** Última vez que llegó o se pidió algo nuevo, y cuándo se puede volver a comparar todo. */
+  private long lastNews, nextExchange;
+
+  /** Último intercambio completo con cada par que no llegó a igualar los índices. */
+  private record Mismatch(String digests, long next, long delay) {}
+
+  private final Map<String, Mismatch> mismatches = new HashMap<>();
   /** Termina {@link #run} para aplicar un cambio de configuración. */
   volatile boolean stopped;
 
@@ -80,7 +101,9 @@ final class Agent {
       chunks.writeBytes(block);
       if (last) {
         try {
-          inbox.put(chunks.toByteArray());
+          byte[] message = chunks.toByteArray();
+          space.acquire(message.length);
+          inbox.add(message);
         } catch (InterruptedException e) {
           Thread.currentThread().interrupt();
           s.abort();
@@ -120,7 +143,27 @@ final class Agent {
     m.put("time", Instant.now().toString());
     m.put("state", status);
     m.put("onlinePeers", peers.size());
-    m.put("files", index.entries.values().stream().filter(e -> Index.main(e) != null).count());
+    // Contar recorre todo el índice: solo cuando cambió.
+    if (counted != index.revision) {
+      counted = index.revision;
+      var live =
+          index.entries.values().stream()
+              .filter(e -> !Index.isFolder(e.path()) && !index.excluded.matches(e.path()))
+              .toList();
+      files = live.stream().filter(e -> Index.main(e) != null).count();
+      conflicts =
+          live.stream()
+              .filter(
+                  e -> {
+                    var v = SyncCore.view(e.heads());
+                    return v.deleteConflict() || !v.copies().isEmpty();
+                  })
+              .map(Index.Entry::path)
+              .toList();
+    }
+    m.put("files", files);
+    problems = problemList();
+    m.put("problems", problems);
     m.put("pendingRequests", pending.size());
     m.put("maxFileMiB", FILE_LIMIT / ContentStore.MIB);
     m.put("skippedLocal", index.warnings);
@@ -140,17 +183,14 @@ final class Agent {
             .toList());
     m.put("blocksReceived", blocksReceived);
     m.put("resumedBytes", resumedBytes);
-    m.put(
-        "conflicts",
-        index.entries.values().stream()
-            .filter(
-                e -> {
-                  var v = SyncCore.view(e.heads());
-                  return v.deleteConflict() || !v.copies().isEmpty();
-                })
-            .map(Index.Entry::path)
-            .toList());
-    save(HOME.resolve("status.json"), JSON.writerWithDefaultPrettyPrinter().writeValueAsBytes(m));
+    m.put("conflicts", conflicts);
+    // El archivo de estado solo se reescribe cuando hay algo nuevo.
+    var content = new LinkedHashMap<>(m);
+    content.remove("time");
+    if (!content.equals(written)) {
+      written = content;
+      save(HOME.resolve("status.json"), JSON.writerWithDefaultPrettyPrinter().writeValueAsBytes(m));
+    }
     if (socket != null && !socket.isOutputClosed() && System.currentTimeMillis() >= nextStats) {
       nextStats = System.currentTimeMillis() + 10000;
       var stats =
@@ -176,6 +216,20 @@ final class Agent {
   }
 
   private long nextCleanup;
+  private long counted = -1, files;
+  private List<String> conflicts = List.of();
+  private Map<String, Object> written;
+  /** Lo que no se está sincronizando y por qué, para mostrarlo en la ventana. */
+  volatile List<String> problems = List.of();
+
+  private List<String> problemList() {
+    var all = new TreeMap<String, String>();
+    index.warnings.forEach(p -> all.put(p, "Larger than the size limit"));
+    oversized.keySet().forEach(p -> all.put(p, "Larger than the size limit"));
+    index.blocked.forEach(all::put);
+    index.problems.forEach((p, problem) -> all.put(p, problem.message()));
+    return all.entrySet().stream().map(e -> e.getKey() + " — " + e.getValue()).toList();
+  }
   private long reclaimed;
   private Retention previous;
 
@@ -184,6 +238,7 @@ final class Agent {
     if (now < nextCleanup && policy.equals(previous)) return;
     previous = policy;
     nextCleanup = now + TimeUnit.MINUTES.toMillis(policy.intervalMinutes());
+    Index.purge(Client.trashDays);
     Set<String> keep = new HashSet<>();
     index.entries.values().forEach(e -> protect(e, keep));
     pending.values().forEach(e -> protect(e, keep));
@@ -219,7 +274,10 @@ final class Agent {
           nap(3000);
           continue;
         }
-        index.scan(true);
+        // Solo se relee el contenido de lo que cambió desde la última vez.
+        changed = true;
+        lastScan = 0;
+        mismatches.clear();
         URI link = URI.create(profile.server().replaceFirst("^http", "ws") + "/v2/link");
         socket =
             HTTP.newWebSocketBuilder()
@@ -236,20 +294,25 @@ final class Agent {
           long now = System.currentTimeMillis();
           maintain(now);
           if (syncNow) {
-            // Sincronizar ahora: escaneo completo, resumen a los pares y revisión de pares.
+            // Sincronizar ahora: escaneo completo y, con cada par, intercambio de todo el índice
+            // aunque los resúmenes coincidan.
             syncNow = false;
-            nextScan = 0;
+            refresh = true;
+            index.stamps.clear();
+            mismatches.clear();
+            index.problems.clear();
+            changed = true;
+            lastScan = 0;
             fullScan = 0;
             nextFull = 0;
             nextPeers = 0;
             nextReport = 0;
           }
-          if (index.events()) nextScan = Math.min(nextScan, now + 500);
-          if (now >= nextScan) {
-            index.scan(now >= fullScan);
-            if (now >= fullScan) fullScan = now + checkSeconds * 1000L;
-            nextScan = now + 5000;
-          }
+          // La carpeta solo se recorre si hubo cambios, toca reintentar o la revisión periódica.
+          // Con cambios continuos, la pausa crece con lo que tarda en recorrerla.
+          changed |= index.events();
+          if ((changed || now >= fullScan || index.retryDue(now))
+              && now >= lastScan + Math.max(500, 10 * index.walkCost)) scan();
           boolean all = now >= nextFull;
           if (now >= nextPeers) {
             Me m = me(profile);
@@ -280,23 +343,40 @@ final class Agent {
             socket.sendPing(ByteBuffer.wrap(new byte[] {1})).orTimeout(8, TimeUnit.SECONDS).join();
             nextPing = now + 20000;
           }
+          report(now);
+          if (!index.dirty.isEmpty()) lastNews = now;
           if (all || !index.dirty.isEmpty()) {
             if (all) {
               nextFull = now + 15000;
             }
             for (String peer : peers.keySet()) {
-              if (all) send(peer, new Header("summary", null, index.summary()), new byte[0]);
+              if (all && quiet())
+                send(peer, new Header("summary", null, index.summary()), new byte[0]);
+              mismatches.keySet().retainAll(peers.keySet());
               if (!index.dirty.isEmpty())
                 announce(peer, index.dirty.stream().map(index.entries::get).toList());
             }
             index.dirty.clear();
           }
+          if (refresh && all) {
+            refresh = false;
+            for (String peer : peers.keySet()) {
+              announce(peer, index.entries.values());
+              // Un resumen vacío nunca coincide: el par responde con todas sus entradas.
+              send(peer, new Header("fetch", null, ""), new byte[0]);
+            }
+          }
           if (now >= nextReport) {
             report(peers.isEmpty() ? "Waiting for other devices" : "Connected to group");
             nextReport = now + 3000;
           }
-          byte[] packet = inbox.poll(180, TimeUnit.MILLISECONDS);
-          if (packet != null) handle(packet);
+          flush();
+          byte[] packet = inbox.poll(outbox.isEmpty() && !changed ? 180 : 5, TimeUnit.MILLISECONDS);
+          for (int i = 0; packet != null && i < 64; i++) {
+            space.release(packet.length);
+            handle(packet);
+            packet = i < 63 ? inbox.poll() : null;
+          }
         }
       } catch (SecurityException e) {
         report("Authorization denied");
@@ -324,9 +404,11 @@ final class Agent {
           socket = null;
         }
         peers.clear();
+        outbox.clear();
         pending.clear();
         active.clear();
-        inbox.clear();
+        take();
+        while (!inbox.isEmpty()) take();
       }
       if (paused || stopped) {
         delay = 1;
@@ -338,8 +420,108 @@ final class Agent {
     }
   }
 
+  private long nextActivity;
+  private CompletableFuture<?> reporting;
+
+  /** Cuenta al servidor, por tandas y sin esperar la respuesta, lo que se hizo en este equipo. */
+  private void report(long now) throws IOException {
+    for (Integer n; (n = sent.poll()) != null; )
+      for (int i = 0; i < n && !index.activity.isEmpty(); i++) index.activity.removeFirst();
+    if (now < nextActivity || reporting != null && !reporting.isDone() || index.activity.isEmpty())
+      return;
+    nextActivity = now + 2000;
+    var batch = index.activity.stream().limit(100).toList();
+    var req =
+        request(profile, "/v1/me/activity")
+            .header("Authorization", "Bearer " + profile.token())
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(batch)))
+            .build();
+    reporting =
+        HTTP.sendAsync(req, HttpResponse.BodyHandlers.discarding())
+            .thenAccept(
+                response -> {
+                  // Si falla por la red se reintenta. La cola solo la toca el hilo del agente.
+                  if (response.statusCode() == 200) sent.add(batch.size());
+                });
+  }
+
+  private final Queue<Integer> sent = new ConcurrentLinkedQueue<>();
+
+  private void scan() throws Exception {
+    changed = false;
+    changed = index.scan();
+    lastScan = System.currentTimeMillis();
+    fullScan = lastScan + checkSeconds * 1000L;
+  }
+
+  private void take() {
+    byte[] packet = inbox.poll();
+    if (packet != null) space.release(packet.length);
+  }
+
+  /**
+   * Comparar índices es una reparación, para cuando las cosas se calman. En plena carga todos
+   * difieren de todos, y compararse entre veinte equipos ahogaba la sincronización.
+   */
+  private boolean quiet() {
+    return outbox.isEmpty() && System.currentTimeMillis() - lastNews > 10_000;
+  }
+
+  /** Envía una tanda corta de anuncios, para que las descargas no esperen a que salga toda la lista. */
+  private void flush() throws Exception {
+    for (var queue = outbox.entrySet().iterator(); queue.hasNext(); ) {
+      var item = queue.next();
+      if (!peers.containsKey(item.getKey())) {
+        queue.remove();
+        continue;
+      }
+      var paths = item.getValue().iterator();
+      for (int i = 0; i < 32 && paths.hasNext(); i++) {
+        var e = index.entries.get(paths.next());
+        paths.remove();
+        if (e != null)
+          // Las carpetas usan otro tipo de mensaje: las versiones anteriores del cliente lo ignoran.
+          send(
+              item.getKey(),
+              new Header(Index.isFolder(e.path()) ? "folder" : "offer", e, null),
+              new byte[0]);
+      }
+      if (item.getValue().isEmpty()) queue.remove();
+    }
+  }
+
+  /**
+   * Si con los mismos índices ya se intercambió todo y siguen sin coincidir, repetirlo enseguida no
+   * cambia nada: la espera se duplica hasta cinco minutos.
+   */
+  private boolean worthExchanging(String peer, String theirs) {
+    String digests = theirs + index.summary();
+    var last = mismatches.get(peer);
+    long now = System.currentTimeMillis();
+    boolean same = last != null && last.digests.equals(digests);
+    if (same && now < last.next) return false;
+    long delay = same ? Math.min(last.delay * 2, 300_000) : 15_000;
+    mismatches.put(peer, new Mismatch(digests, now + delay - 1000, delay));
+    return true;
+  }
+
   void announce(String peer, Collection<Index.Entry> entries) throws Exception {
-    for (var e : entries) send(peer, new Header("offer", e, null), new byte[0]);
+    // Primero los borrados, con el contenido antes que su carpeta. Después las carpetas nuevas, de
+    // fuera hacia dentro, y al final los archivos.
+    Comparator<Index.Entry> byPath = Comparator.comparing(Index.Entry::path);
+    Predicate<Index.Entry> deleted = e -> Index.main(e) == null;
+    Predicate<Index.Entry> folder = e -> Index.isFolder(e.path());
+    var ordered =
+        Stream.of(
+                entries.stream().filter(deleted).sorted(byPath.reversed()),
+                entries.stream().filter(deleted.negate().and(folder)).sorted(byPath),
+                entries.stream().filter(deleted.negate().and(folder.negate())).sorted(byPath))
+            .flatMap(s -> s)
+            .toList();
+    if (ordered.isEmpty()) return;
+    var queue = outbox.computeIfAbsent(peer, k -> new LinkedHashSet<>());
+    ordered.forEach(e -> queue.add(e.path()));
   }
 
   void send(String peer, Header head, byte[] data) throws Exception {
@@ -388,7 +570,11 @@ final class Agent {
       return;
     }
     if (h != null && "summary".equals(h.kind)) {
-      if (!index.summary().equals(h.digest)) {
+      if (quiet()
+          && System.currentTimeMillis() >= nextExchange
+          && !index.summary().equals(h.digest)
+          && worthExchanging(peer, h.digest)) {
+        nextExchange = System.currentTimeMillis() + 3000;
         announce(peer, index.entries.values());
         send(peer, new Header("fetch", null, index.summary()), new byte[0]);
       }
@@ -405,11 +591,13 @@ final class Agent {
         || h.entry.heads() == null) return;
     var entry = h.entry;
     switch (h.kind) {
-      case "offer" -> accept(peer, entry);
+      case "offer", "folder" -> accept(peer, entry);
       case "get" -> {
+        lastNews = System.currentTimeMillis();
         var local = index.entries.get(entry.path());
         if (local != null
             && h.digest != null
+            && index.content.contains(h.digest)
             && local.heads().stream()
                 .anyMatch(v -> v.sha256().filter(h.digest::equals).isPresent())) {
           var block = index.content.read(h.digest, h.offset);
@@ -450,6 +638,7 @@ final class Agent {
     boolean done = t.download.accept(block);
     t.lastProgress = System.nanoTime();
     blocksReceived++;
+    lastNews = System.currentTimeMillis();
     if (done) {
       active.remove(r);
       pending.remove(r);
@@ -473,15 +662,18 @@ final class Agent {
   }
 
   void pump() throws Exception {
-    if (active.size() >= MAX_ACTIVE) return;
-    for (var r : List.copyOf(pending.keySet())) {
-      if (active.size() >= MAX_ACTIVE) return;
-      if (active.keySet().stream().anyMatch(x -> x.digest.equals(r.digest))) continue;
+    while (active.size() < MAX_ACTIVE) {
+      var next =
+          pending.keySet().stream()
+              .filter(r -> active.keySet().stream().noneMatch(x -> x.digest.equals(r.digest)))
+              .findFirst();
+      if (next.isEmpty()) return;
+      var r = next.get();
       var e = pending.get(r);
       if (e == null) continue;
       if (index.content.contains(r.digest)) {
         pending.remove(r);
-        index.receive(e);
+        receive(e);
         continue;
       }
       if (index.content.partialAboveLimit(r.digest)) {
@@ -500,6 +692,20 @@ final class Agent {
     }
   }
 
+  /** Una entrada que falla se anota y se reintenta: no corta la conexión ni detiene a las demás. */
+  private Set<String> receive(Index.Entry entry) throws Exception {
+    try {
+      var needed = index.receive(entry);
+      index.problems.remove(entry.path());
+      return needed;
+    } catch (IOException e) {
+      index.checkRoot();
+      if (Files.exists(index.journal)) throw e;
+      index.fail(entry.path(), e);
+      return Set.of();
+    }
+  }
+
   void accept(String peer, Index.Entry entry) throws Exception {
     var blocked = oversized.get(entry.path());
     if (blocked != null) {
@@ -507,7 +713,11 @@ final class Agent {
         return;
       oversized.remove(entry.path());
     }
-    var needed = index.receive(entry);
+    long before = index.revision;
+    var needed = receive(entry);
+    if (index.revision != before
+        || needed.stream().anyMatch(d -> !pending.containsKey(new Request(peer, entry.path(), d))))
+      lastNews = System.currentTimeMillis();
     // A new version advertised by the same peer supersedes the old transfer.
     pending
         .keySet()
@@ -516,7 +726,7 @@ final class Agent {
     active.keySet().retainAll(pending.keySet());
     for (String digest : needed) {
       Request r = new Request(peer, entry.path(), digest);
-      if (pending.size() < 1024) pending.putIfAbsent(r, entry);
+      if (pending.size() < 20_000) pending.putIfAbsent(r, entry);
     }
     pump();
   }
