@@ -1,6 +1,6 @@
 package sync;
 
-import com.fasterxml.jackson.databind.*;
+import tools.jackson.databind.*;
 import java.net.URI;
 import java.net.http.*;
 import java.nio.channels.*;
@@ -27,7 +27,9 @@ import org.springframework.web.socket.server.standard.ServletServerContainerFact
 @RestController
 @EnableWebSocket
 public class Server implements WebSocketConfigurer {
-  static final ObjectMapper JSON = new ObjectMapper();
+  // Keep the existing JSON format for profiles, registry entries and wire messages.
+  static final ObjectMapper JSON =
+      tools.jackson.databind.json.JsonMapper.builderWithJackson2Defaults().build();
   static final Path HOME =
       Path.of(
               System.getenv()
@@ -575,7 +577,7 @@ public class Server implements WebSocketConfigurer {
     if (response.statusCode() != 200)
       throw new IllegalStateException("HTTP " + response.statusCode());
     if (args[0].equals("invite"))
-      System.out.println(JSON.readTree(response.body()).get("code").asText());
+      System.out.println(JSON.readTree(response.body()).get("code").asString());
     else
       System.out.println(
           response.body().isBlank()

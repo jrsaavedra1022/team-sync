@@ -599,7 +599,7 @@ final class Agent {
     Header h;
     try {
       h = JSON.readValue(meta, Header.class);
-    } catch (IOException e) {
+    } catch (tools.jackson.core.JacksonException e) {
       return;
     }
     if (h != null && "summary".equals(h.kind)) {

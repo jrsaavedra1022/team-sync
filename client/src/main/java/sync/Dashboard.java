@@ -162,10 +162,10 @@ final class Dashboard implements AutoCloseable {
           Retention policy =
               JSON.readerFor(Retention.class)
                   .with(
-                      com.fasterxml.jackson.databind.DeserializationFeature
+                      tools.jackson.databind.DeserializationFeature
                           .FAIL_ON_MISSING_CREATOR_PROPERTIES)
                   .with(
-                      com.fasterxml.jackson.databind.DeserializationFeature
+                      tools.jackson.databind.DeserializationFeature
                           .FAIL_ON_NULL_FOR_PRIMITIVES)
                   .readValue(body);
           if (policy == null) throw new IllegalArgumentException();

@@ -1,6 +1,6 @@
 package sync;
 
-import com.fasterxml.jackson.databind.*;
+import tools.jackson.databind.*;
 import java.io.*;
 import java.net.*;
 import java.net.http.*;
@@ -20,7 +20,9 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 
 @SpringBootApplication
 public class Client {
-  static final ObjectMapper JSON = new ObjectMapper().findAndRegisterModules();
+  // Keep the existing JSON format for profiles, registry entries and wire messages.
+  static final ObjectMapper JSON =
+      tools.jackson.databind.json.JsonMapper.builderWithJackson2Defaults().build();
   static final Path HOME =
       Path.of(
               System.getenv()
@@ -274,12 +276,12 @@ public class Client {
     // Con usuario y contraseña el servidor firma el token. Con invitación se usa el propio.
     boolean issued = answer.hasNonNull("token");
     if (issued)
-      p = new Profile(p.server, p.name, p.root, answer.get("token").asText(), p.publicKey, p.secret);
+      p = new Profile(p.server, p.name, p.root, answer.get("token").asString(), p.publicKey, p.secret);
     save(CONFIG, JSON.writeValueAsBytes(p));
     save(dir.resolve(".sync-root"), p.id().getBytes(StandardCharsets.UTF_8));
     System.out.println(
         "Group: "
-            + answer.get("group").asText()
+            + answer.get("group").asString()
             + "\nFingerprint: "
             + p.id()
             + (issued

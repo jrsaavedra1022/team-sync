@@ -18,3 +18,17 @@ Con usuario y contraseña no hay aprobación por huella: quien tenga una contras
 - Protege el enlace privado que el cliente imprime al arrancar. Los registros pueden incluir rutas locales. Comparte solo fragmentos revisados.
 - Guarda el verificador de la contraseña web y la clave de la CLI por separado. Si cambias la contraseña, reinicia el servidor para invalidar las sesiones web. Consulta [despliegue](docs/despliegue.md).
 - Conserva una copia independiente de los datos. El registro del servidor no permite reconstruir los archivos compartidos.
+
+## Dependencias del servidor
+
+Compila con JDK 21 y comprueba el artefacto que se distribuye.
+
+```sh
+./gradlew :server:bootJar
+python3 tests/server_dependencies.py
+trivy rootfs --scanners vuln --pkg-types library server/build/libs
+```
+
+La prueba de versiones también se ejecuta en Actions. Examina las bibliotecas de `BOOT-INF/lib` y evita regresar a versiones anteriores a la base probada. No detecta avisos nuevos. Revisa periódicamente los avisos de los proveedores y actualiza la plataforma de Spring Boot y la prueba en el mismo cambio.
+
+Verifica la cobertura del escáner antes de interpretar el resultado. Compara su inventario con `jar tf server/build/libs/sync-server.jar` y con `./gradlew :server:dependencies --configuration runtimeClasspath`. Si faltan bibliotecas, contrasta sus coordenadas Maven y versiones con una segunda fuente. El sistema operativo de la imagen y el JRE requieren una revisión independiente.

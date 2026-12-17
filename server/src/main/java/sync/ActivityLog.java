@@ -84,7 +84,7 @@ final class ActivityLog {
       try {
         // JSON escapa los saltos de línea: un nombre no puede falsificar otra línea.
         if (!LINES.offer(Server.JSON.writeValueAsString(line))) DROPPED.incrementAndGet();
-      } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) {
+      } catch (tools.jackson.core.JacksonException ignored) {
         DROPPED.incrementAndGet();
       }
     }

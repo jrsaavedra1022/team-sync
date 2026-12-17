@@ -34,6 +34,8 @@ jobs:
           test ! -e server/build/libs/sync-server.jar
       - name: Compile, test and package
         run: ./gradlew build
+      - name: Check packaged server dependency versions
+        run: python3 tests/server_dependencies.py
       - name: Local demo with isolated profiles
         env:
           SYNC_ADMIN_FILE: /nonexistent/example.key
