@@ -1,9 +1,18 @@
 name: Verify
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      retry_tag:
+        description: 'Optional existing tag whose verified publication failed'
+        type: string
+        required: false
 permissions:
   contents: read
 jobs:
   verify:
+    if: inputs.retry_tag == ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -71,46 +80,68 @@ jobs:
         id: deploy
 
   release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      always() && !cancelled() &&
+      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.verify.result == 'success') ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.retry_tag != ''))
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 12
     permissions:
       contents: write
       packages: write
+      actions: read
+    env:
+      TAG: ${{ inputs.retry_tag || github.ref_name }}
     concurrency: release-team-sync
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Check release tag and find its verified build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=${TAG#v}
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          revision=$(git rev-parse "refs/tags/$TAG^{commit}")
+          git merge-base --is-ancestor "$revision" origin/main
+          run=$GITHUB_RUN_ID
+          if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/verify.yml/runs?event=push&head_sha=$revision&per_page=100" \
+              --jq ".workflow_runs[] | select(.head_branch == \"$TAG\") | .id" | head -1)
+            [[ "$run" =~ ^[0-9]+$ ]]
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" --jq '.jobs[] | select(.name == "verify") | .conclusion' | grep -qx success
+          fi
+          git checkout --detach "$revision"
+          echo "REVISION=$revision" >> "$GITHUB_ENV"
+          echo "RUN_ID=$run" >> "$GITHUB_ENV"
+          grep -Fqx "    version = '$version'" build.gradle
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}-server" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         with:
           name: binaries
           path: build/release
-      - name: Check tag, main and release contents
-        run: |
-          set -euo pipefail
-          version=${GITHUB_REF_NAME#v}
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          grep -Fqx "    version = '$version'" build.gradle
-          git merge-base --is-ancestor HEAD origin/main
-          echo "VERSION=$version" >> "$GITHUB_ENV"
-          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}-server" >> "$GITHUB_ENV"
-          cd build/release
-          sha256sum -c SHA256SUMS
+          github-token: ${{ github.token }}
+          run-id: ${{ env.RUN_ID }}
+      - name: Validate binaries
+        working-directory: build/release
+        run: sha256sum -c SHA256SUMS
       - name: Build the image with the verified JAR and test its HTTP endpoint
         run: |
           set -euo pipefail
           docker build -f deploy/Dockerfile.release -t "$IMAGE:$VERSION" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.revision=$REVISION" \
             --label "org.opencontainers.image.version=$VERSION" build/release
           docker run -d --name smoke -p 127.0.0.1:8787:8787 "$IMAGE:$VERSION"
           trap 'docker rm -f smoke' EXIT
           docker cp smoke:/app/server.jar /tmp/server.jar
           cmp /tmp/server.jar build/release/sync-server.jar
-          curl --retry 15 --retry-delay 2 --retry-connrefused -fsS http://127.0.0.1:8787/ | grep 'Team Sync'
+          curl --retry 15 --retry-delay 2 --retry-all-errors --max-time 5 -fsS http://127.0.0.1:8787/ | grep 'Team Sync'
       - name: Publish GHCR and GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -118,9 +149,9 @@ jobs:
           set -euo pipefail
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "$IMAGE:$VERSION"
-          gh release create "$GITHUB_REF_NAME" build/release/* --verify-tag \
+          gh release create "$TAG" build/release/* --verify-tag \
             --title "Team Sync $VERSION" --generate-notes
-          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" == "$GITHUB_REF_NAME" ]]; then
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" == "$TAG" ]]; then
             docker tag "$IMAGE:$VERSION" "$IMAGE:latest"
             docker push "$IMAGE:latest"
           fi
@@ -131,7 +162,7 @@ jobs:
           cd /tmp/downloads
           for file in team-sync.jar sync-server.jar team-sync.zip SHA256SUMS; do
             wget -q --retry-on-http-error=404 --waitretry=2 -O "$file" \
-              "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$file"
+              "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$TAG/$file"
           done
           cmp SHA256SUMS "$GITHUB_WORKSPACE/build/release/SHA256SUMS"
           sha256sum -c SHA256SUMS

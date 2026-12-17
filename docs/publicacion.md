@@ -59,3 +59,7 @@ git push origin v0.5.1
 La etiqueta debe tener formato `vX.Y.Z`, coincidir con Gradle y apuntar a un commit de `main`. El flujo vuelve a verificar ese commit, arranca la imagen y compara su JAR con el de la release. Publica la imagen con `X.Y.Z` en GHCR y adjunta los dos JAR, el ZIP y `SHA256SUMS` a GitHub Releases. Después comprueba los archivos públicos mediante Wget. No reutilices etiquetas ya publicadas.
 
 El flujo usa el token temporal de GitHub Actions. En la primera publicación de un paquete revisa su visibilidad en GitHub Packages y comprueba el acceso anónimo antes de comunicar la descarga. Las credenciales de los usuarios, el archivo de configuración y las claves de firma se administran fuera de los artefactos.
+
+### Reintentar una entrega
+
+Si la compilación de la etiqueta pasó y falló la entrega antes de crear la release, usa **Actions → Verify → Run workflow**. Selecciona `main` e indica la etiqueta exacta en `retry_tag`. El flujo comprueba que el commit pertenece a `main` y reutiliza los binarios de la verificación correcta de esa etiqueta durante los siete días de retención. No mueve la etiqueta. Si la release ya existe, revisa sus archivos y las descargas antes de publicar una nueva versión.
