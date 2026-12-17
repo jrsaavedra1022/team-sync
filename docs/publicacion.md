@@ -8,7 +8,7 @@ En una carpeta vacía, descarga los archivos de una versión concreta con GNU Wg
 
 ```bash
 set -eu
-base=https://github.com/jrsaavedra1022/team-sync/releases/download/v0.5.0
+base=https://github.com/jrsaavedra1022/team-sync/releases/download/v0.5.1
 for file in team-sync.jar sync-server.jar team-sync.zip SHA256SUMS; do
   wget -O "$file" "$base/$file"
 done
@@ -35,7 +35,7 @@ SYNC_CONFIG="$PWD/config.json" java -jar sync-server.jar
 ```
 
 ```bash
-docker pull ghcr.io/jrsaavedra1022/team-sync-server:0.5.0
+docker pull ghcr.io/jrsaavedra1022/team-sync-server:0.5.1
 ```
 
 Consulta los [ejemplos de Docker y Kubernetes](despliegue.md) para arrancar el contenedor. Para despliegues repetibles fija la versión o el digest de GHCR. La imagen se construye para Linux amd64 y contiene el mismo JAR de servidor de la release. El alias `latest` sigue la versión estable más reciente.

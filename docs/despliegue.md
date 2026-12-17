@@ -66,13 +66,13 @@ Kustomize usa la imagen publicada en GHCR. Para usar otro registro o versión, m
 
 ### Docker
 
-Prepara `./config/config.json` en un directorio privado legible por el UID 10001 del contenedor. Monta el directorio en solo lectura para permitir que el servidor detecte reemplazos atómicos. Guarda solo la configuración en ese directorio. También puedes [descargar el JAR](publicacion.md) o compilar tu imagen con `docker build -t team-sync:0.5.0 .`.
+Prepara `./config/config.json` en un directorio privado legible por el UID 10001 del contenedor. Monta el directorio en solo lectura para permitir que el servidor detecte reemplazos atómicos. Guarda solo la configuración en ese directorio. También puedes [descargar el JAR](publicacion.md) o compilar tu imagen con `docker build -t team-sync:0.5.1 .`.
 
 ```sh
-docker pull ghcr.io/jrsaavedra1022/team-sync-server:0.5.0
+docker pull ghcr.io/jrsaavedra1022/team-sync-server:0.5.1
 docker run -d --name team-sync --restart unless-stopped -p 127.0.0.1:8787:8787 \
   -e SYNC_CONFIG=/etc/team-sync/config.json \
-  -v "$PWD/config:/etc/team-sync:ro" ghcr.io/jrsaavedra1022/team-sync-server:0.5.0
+  -v "$PWD/config:/etc/team-sync:ro" ghcr.io/jrsaavedra1022/team-sync-server:0.5.1
 ```
 
 ## Servidor con invitaciones (modo anterior)

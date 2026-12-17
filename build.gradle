@@ -6,7 +6,7 @@ subprojects {
     apply plugin: 'java'
     apply plugin: 'org.springframework.boot'
     group = 'local.sync'
-    version = '0.5.0'
+    version = '0.5.1'
     repositories { mavenCentral() }
     java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
     tasks.withType(JavaCompile).configureEach {

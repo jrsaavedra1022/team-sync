@@ -25,7 +25,7 @@ wget -O sync-server.jar "$base/sync-server.jar" &&
 La imagen del servidor está disponible en GHCR. Consulta la [configuración para Docker y Kubernetes](docs/despliegue.md).
 
 ```bash
-docker pull ghcr.io/jrsaavedra1022/team-sync-server:0.5.0
+docker pull ghcr.io/jrsaavedra1022/team-sync-server:0.5.1
 ```
 
 ## Empezar
