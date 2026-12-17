@@ -4,6 +4,8 @@ Pide al administrador la dirección HTTPS y tus credenciales: un usuario y una c
 
 ## Instalar
 
+Descarga el [ZIP del cliente](https://jrsaavedra1022.github.io/team-sync/) o elige una [versión con SHA-256](publicacion.md). Descomprime el ZIP y abre `team-sync.jar` con Java 21. La opción `web` inicia el panel del navegador. Para usar la misma versión en el grupo, coordina la actualización de todos los equipos.
+
 Si ya tienes el JAR, ve al [registro](#registro). Para compilarlo necesitas Git, JDK 21 y conexión a Internet la primera vez. Tanto `java -version` como `javac -version` deben indicar 21. En Windows usa PowerShell y en macOS o Linux abre una terminal.
 
 ```sh

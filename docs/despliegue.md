@@ -2,7 +2,7 @@
 
 ## Servidor sin estado (recomendado para pods efímeros)
 
-Con `SYNC_CONFIG` el servidor lee un archivo de solo lectura y **no guarda nada en disco**: ni equipos, ni invitaciones, ni aprobaciones. Un pod que se reinicia, se mueve o pierde su volumen vuelve a funcionar al instante y los clientes se reconectan solos, sin repetir el alta. Los archivos sincronizados nunca pasan por el servidor.
+Con `SYNC_CONFIG` el servidor lee un archivo de solo lectura y **no guarda nada en disco**: ni equipos, ni invitaciones, ni aprobaciones. Un pod que se reinicia, se mueve o pierde su volumen vuelve a funcionar al instante y los clientes se reconectan solos, sin repetir el alta. Los bloques cifrados pasan por el servidor en memoria y se descartan tras el reenvío.
 
 ```json
 {
@@ -62,16 +62,17 @@ kubectl create secret generic team-sync-config --from-file=config.json=./config.
   --dry-run=client -o yaml | kubectl apply -f -
 ```
 
-Carga la imagen en tu clúster o cambia `newName` en `deploy/k8s/kustomization.yaml` por tu registro.
+Kustomize usa la imagen publicada en GHCR. Para usar otro registro o versión, modifica `newName` y `newTag` en `deploy/k8s/kustomization.yaml` antes de aplicar.
 
 ### Docker
 
-Compila con `docker build -t team-sync:0.5.0 .`. El contenedor usa UID 10001.
+Prepara `./config/config.json` en un directorio privado legible por el UID 10001 del contenedor. Monta el directorio en solo lectura para permitir que el servidor detecte reemplazos atómicos. Guarda solo la configuración en ese directorio. También puedes [descargar el JAR](publicacion.md) o compilar tu imagen con `docker build -t team-sync:0.5.0 .`.
 
 ```sh
+docker pull ghcr.io/jrsaavedra1022/team-sync-server:0.5.0
 docker run -d --name team-sync --restart unless-stopped -p 127.0.0.1:8787:8787 \
   -e SYNC_CONFIG=/etc/team-sync/config.json \
-  -v "$PWD/config.json:/etc/team-sync/config.json:ro" team-sync:0.5.0
+  -v "$PWD/config:/etc/team-sync:ro" ghcr.io/jrsaavedra1022/team-sync-server:0.5.0
 ```
 
 ## Servidor con invitaciones (modo anterior)
@@ -80,7 +81,7 @@ Sin `SYNC_CONFIG` el servidor mantiene el registro en `SYNC_SERVER_HOME/registry
 
 ## Acceso desde otras redes
 
-Usa un proxy o Ingress HTTPS con certificado válido para Java y soporte de Upgrade a WSS. Reenvía /v1/join, /v1/me, /v1/me/status y /v2/link sin modificar rutas. El panel requiere /, /admin.css, /admin.js, /v1/session, /v1/devices y /v1/invites. Limita las rutas administrativas a redes de confianza cuando sea posible. Limita el tamaño de las solicitudes REST, las conexiones y la frecuencia de llamadas. Desactiva la grabación de cuerpos, cabeceras de autorización, búferes a disco y cachés. Permite tramas de 320 KiB y tiempos de inactividad superiores al ping de 20 segundos. Restringe la red interna entre el proxy y el pod. El Service es ClusterIP y no crea un dominio ni certificados. No deshabilites la validación de TLS.
+Usa un proxy o Ingress HTTPS con certificado válido para Java y soporte de Upgrade a WSS. Reenvía /v1/join, /v1/me, /v1/me/status, /v1/me/activity y /v2/link sin modificar rutas. El panel requiere /, /admin.css, /admin.js, /v1/session, /v1/devices y /v1/invites. Limita las rutas administrativas a redes de confianza cuando sea posible. Limita el tamaño de las solicitudes REST, las conexiones y la frecuencia de llamadas. Desactiva la grabación de cuerpos, cabeceras de autorización, búferes a disco y cachés. Permite tramas de 320 KiB y tiempos de inactividad superiores al ping de 20 segundos. Restringe la red interna entre el proxy y el pod. El Service es ClusterIP y no crea un dominio ni certificados. No deshabilites la validación de TLS.
 
 ## Panel e Istio
 

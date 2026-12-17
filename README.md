@@ -1,6 +1,6 @@
 # Team Sync
 
-Sincroniza una carpeta entre varios equipos con Java 21. Cada equipo puede crear, editar y borrar archivos. El cliente se maneja desde un icono junto al reloj; también incluye un panel web local. El servidor coordina las invitaciones y reenvía bloques cifrados en memoria. No guarda archivos, rutas ni inventarios de contenido. Necesitas el servidor y al menos un equipo conectado que tenga la versión buscada.
+Sincroniza una carpeta entre varios equipos con Java 21. Cada equipo puede crear, editar y borrar archivos. El cliente se maneja desde un icono junto al reloj; también incluye un panel web local. El servidor autentica a los equipos y reenvía bloques cifrados en memoria. No almacena el contenido. El registro opcional de actividad revela rutas al servidor y está desactivado por defecto. Necesitas el servidor y al menos un equipo conectado que tenga la versión buscada.
 
 ```text
 Equipo A  ── HTTPS / WSS ──►  Relé  ◄── HTTPS / WSS ──  Equipo B
@@ -8,6 +8,25 @@ Carpeta e índice locales      Registro de equipos       Carpeta e índice local
 ```
 
 Pensado para grupos pequeños de confianza. El administrador controla las altas. Cada miembro aprobado puede modificar toda la carpeta. Los borrados se propagan. Mantén respaldos y empieza con una carpeta vacía de prueba.
+
+## Descargas
+
+[Cliente ZIP para Java 21](https://jrsaavedra1022.github.io/team-sync/) · [GitHub Releases](https://github.com/jrsaavedra1022/team-sync/releases/latest) · [Instalación, SHA-256 y publicación](docs/publicacion.md)
+
+Para descargar el servidor en un directorio vacío y verificar su integridad en Linux o macOS:
+
+```bash
+base=https://github.com/jrsaavedra1022/team-sync/releases/latest/download
+wget -O sync-server.jar "$base/sync-server.jar" &&
+  wget -O SHA256SUMS "$base/SHA256SUMS" &&
+  grep '  sync-server.jar$' SHA256SUMS | shasum -a 256 -c -
+```
+
+La imagen del servidor está disponible en GHCR. Consulta la [configuración para Docker y Kubernetes](docs/despliegue.md).
+
+```bash
+docker pull ghcr.io/jrsaavedra1022/team-sync-server:0.5.0
+```
 
 ## Empezar
 

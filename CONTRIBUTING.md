@@ -8,6 +8,8 @@
 6. Conserva la compatibilidad con los perfiles de disco. Si cambia el formato o el protocolo, documenta la migración y cómo volver atrás. Actualiza README y CHANGELOG.
 7. Abre un PR con el resultado de las pruebas y riesgos de regresión. Revisa la privacidad de los registros. Las contribuciones al código del proyecto se distribuyen bajo la licencia MIT del repositorio.
 
+Consulta la [guía de publicación](docs/publicacion.md) para crear una versión y actualizar el sitio.
+
 ## Validación local en Bash
 
 ```sh
