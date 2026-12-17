@@ -184,6 +184,7 @@ final class Tray implements AutoCloseable, Popup.Host {
 
   /** Muestra la ventana en la esquina del área útil, junto a la bandeja. */
   private void show() {
+    popup.home();
     window.pack();
     place();
     refresh();

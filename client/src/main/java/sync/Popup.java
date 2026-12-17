@@ -183,6 +183,11 @@ final class Popup extends JPanel {
     fit();
   }
 
+  /** Al volver a abrir la ventana se empieza por la conexión, no por donde se quedó. */
+  void home() {
+    if (profile != null && !view.equals("main")) showView("main");
+  }
+
   void toggleSettings() {
     if (profile == null) return;
     if (!view.equals("main") && !view.equals("login") && !view.equals("folder")) {
