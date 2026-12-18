@@ -113,17 +113,35 @@ final class Popup extends JPanel {
   final Switch toggle = new Switch();
   private final JLabel title = label("Disconnected", 24, TEXT);
   private final JLabel detail = label(" ", 14, MUTED);
-  private final Bar bar = new Bar();
-  private final JLabel flowFiles = label(" ", 12, TEXT);
-  private final JLabel flowSpeed = label(" ", 12, MUTED);
-  private boolean flowShown;
+  private final Bar downBar = new Bar();
+  private final Bar upBar = new Bar();
+  private final JLabel downText = label(" ", 12, TEXT);
+  private final JLabel upText = label(" ", 12, TEXT);
+  /** Filas de avance visibles: 0, 1 (recibe o envía) o 2 (las dos cosas). */
+  private int flowRows;
 
   /** Lo que se está transfiriendo ahora. {@code left} y {@code fraction} describen la descarga. */
-  record Flow(int done, int left, double fraction, double down, double up) {
-    static final Flow NONE = new Flow(0, 0, 1, 0, 0);
+  record Flow(
+      int done,
+      int left,
+      double fraction,
+      double down,
+      double up,
+      int upDone,
+      int upTotal,
+      double upFraction) {
+    static final Flow NONE = new Flow(0, 0, 1, 0, 0, 0, 0, 1);
+
+    boolean receiving() {
+      return left > 0 || down >= 1024;
+    }
+
+    boolean sending() {
+      return up >= 1024;
+    }
 
     boolean active() {
-      return left > 0 || down >= 1024 || up >= 1024;
+      return receiving() || sending();
     }
   }
 
@@ -136,11 +154,27 @@ final class Popup extends JPanel {
   /** Barra de avance con las esquinas redondas. */
   private static final class Bar extends JComponent {
     private double value;
+    private final javax.swing.Timer pulse =
+        new javax.swing.Timer(50, e -> {
+          if (isShowing()) repaint();
+        });
 
     Bar() {
       setPreferredSize(new Dimension(240, 8));
       setMaximumSize(new Dimension(240, 8));
       setMinimumSize(new Dimension(240, 8));
+    }
+
+    @Override
+    public void addNotify() {
+      super.addNotify();
+      pulse.start();
+    }
+
+    @Override
+    public void removeNotify() {
+      pulse.stop();
+      super.removeNotify();
     }
 
     void set(double next) {
@@ -154,11 +188,16 @@ final class Popup extends JPanel {
       g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
       g2.setColor(FOOTER);
       g2.fillRoundRect(0, 0, getWidth(), getHeight(), getHeight(), getHeight());
-      int w = (int) Math.round(getWidth() * value);
-      if (w > 0) {
-        g2.setColor(BLUE);
-        g2.fillRoundRect(0, 0, Math.max(w, getHeight()), getHeight(), getHeight(), getHeight());
-      }
+      // Siempre se ve un poco de azul, y un destello lo recorre: así se nota que sigue trabajando.
+      int w = Math.max((int) Math.round(getWidth() * value), getHeight() * 2);
+      g2.setColor(BLUE);
+      g2.fillRoundRect(0, 0, w, getHeight(), getHeight(), getHeight());
+      g2.setClip(new RoundRectangle2D.Double(0, 0, w, getHeight(), getHeight(), getHeight()));
+      int sweep = 70, x = (int) ((System.currentTimeMillis() / 8) % (w + sweep)) - sweep;
+      g2.setPaint(
+          new GradientPaint(
+              x, 0, new Color(255, 255, 255, 0), x + sweep / 2f, 0, new Color(255, 255, 255, 110), true));
+      g2.fillRect(x, 0, sweep, getHeight());
       g2.dispose();
     }
   }
@@ -263,7 +302,7 @@ final class Popup extends JPanel {
           case "settings" -> 548;
           case "advanced" -> 470;
           case "exclude", "problems" -> 450;
-          default -> (problems.isEmpty() ? 370 : 395) + (flowShown ? 44 : 0);
+          default -> (problems.isEmpty() ? 370 : 395) + (flowRows == 0 ? 0 : 6 + 40 * flowRows);
         };
     baseHeight = height;
     fit();
@@ -560,6 +599,9 @@ final class Popup extends JPanel {
     updateBar.setVisible(false);
     form.add(Box.createVerticalStrut(4));
     form.add(updateBar);
+    // Ocupa todo el ancho del formulario para que el texto quede centrado respecto a la barra.
+    updateNote.setHorizontalAlignment(SwingConstants.CENTER);
+    updateNote.setMaximumSize(new Dimension(Integer.MAX_VALUE, 60));
     form.add(updateNote);
     updateButton.setEnabled(Updater.supported());
     if (!Updater.supported()) updateNote.setText("Updates need the team-sync.jar file.");
@@ -626,18 +668,21 @@ final class Popup extends JPanel {
   }
 
   /** El botón dice que está trabajando y después cómo terminó. */
-  private void syncFeedback(boolean connected, String state, int busy) {
+  private void syncFeedback(boolean connected, String state, int busy, boolean inSync) {
     long now = System.currentTimeMillis();
     if (syncStarted != 0) {
-      // Un mínimo visible: sin cambios, la sincronización termina al instante.
-      if (connected && (now - syncStarted < 1500 || busy > 0)) return;
+      // Sigue "Syncing…" hasta que de verdad termina; si no se puede confirmar, se dice.
+      boolean working = busy > 0 && now - syncStarted < 90_000;
+      if (connected && (now - syncStarted < 1500 || working)) return;
       syncStarted = 0;
       sync.setText("Sync now");
       if (!connected) return;
-      resultUntil = now + 5000;
+      resultUntil = now + 8000;
       result.setText(
           state.equals("Connected to group")
-              ? "Refreshed with the other devices"
+              ? (inSync
+                  ? "Everything is in sync"
+                  : "Could not confirm that everything is in sync")
               : state.startsWith("Waiting")
                   ? "No other devices connected"
                   : "Could not sync");
@@ -651,23 +696,37 @@ final class Popup extends JPanel {
       String state,
       int busy,
       java.util.List<String> failing,
-      Flow flow) {
-    boolean showFlow = attached && !paused && state.equals("Connected to group") && flow.active();
-    if (showFlow) {
-      boolean receiving = flow.left() > 0;
-      bar.set(receiving ? flow.fraction() : 1);
-      flowFiles.setText(
-          receiving
-              ? flow.done() + " of " + (flow.done() + flow.left()) + " files · "
-                  + Math.round(flow.fraction() * 100) + "%"
-              : "Sending files to your team");
-      flowSpeed.setText("↓ " + speed(flow.down()) + "     ↑ " + speed(flow.up()));
+      Flow flow,
+      boolean inSync,
+      String syncNote) {
+    boolean live = attached && !paused && state.equals("Connected to group");
+    boolean showDown = live && flow.receiving(), showUp = live && flow.sending();
+    boolean showFlow = showDown || showUp;
+    if (showDown) {
+      int total = flow.done() + flow.left();
+      downText.setText(
+          "↓ " + (total > 0 ? flow.done() + " of " + total + " files · " + Math.round(flow.fraction() * 100) + "% · " : "")
+              + speed(flow.down()));
+      downBar.set(total > 0 ? flow.fraction() : 0);
     }
-    if (showFlow != flowShown) {
-      flowShown = showFlow;
-      bar.setVisible(showFlow);
-      flowFiles.setVisible(showFlow);
-      flowSpeed.setVisible(showFlow);
+    if (showUp) {
+      upText.setText(
+          "↑ "
+              + (flow.upTotal() > 0
+                  ? flow.upDone() + " of " + flow.upTotal() + " files · " + Math.round(flow.upFraction() * 100) + "% · "
+                  : "")
+              + speed(flow.up()));
+      upBar.set(flow.upTotal() > 0 ? flow.upFraction() : 0);
+    }
+    int rows = (showDown ? 1 : 0) + (showUp ? 1 : 0);
+    if (rows != flowRows
+        || downText.isVisible() != showDown
+        || upText.isVisible() != showUp) {
+      flowRows = rows;
+      downText.setVisible(showDown);
+      downBar.setVisible(showDown);
+      upText.setVisible(showUp);
+      upBar.setVisible(showUp);
       if (view.equals("main")) showView("main");
     }
     if (!failing.equals(problems)) {
@@ -683,7 +742,7 @@ final class Popup extends JPanel {
     boolean canSync = attached && !paused;
     sync.setBackground(canSync ? BLUE : FOOTER);
     sync.setForeground(canSync ? TEXT : MUTED);
-    syncFeedback(canSync, state, busy);
+    syncFeedback(canSync, state, busy, inSync);
     String head, text;
     if (!attached) {
       head = "Connecting…";
@@ -691,9 +750,18 @@ final class Popup extends JPanel {
     } else if (paused) {
       head = "Disconnected";
       text = failed ? state : "Your folder is not syncing.";
+    } else if (state.equals("Connected to group") && !showFlow && !inSync) {
+      // Nada se da por sincronizado hasta que los demás equipos lo confirmen.
+      head = syncNote.isEmpty() ? "Checking…" : "Not confirmed";
+      text = syncNote.isEmpty() ? "Comparing with the other devices." : syncNote;
     } else if (state.equals("Connected to group")) {
       head = showFlow ? "Syncing…" : "Connected";
-      text = showFlow ? "Your folder is being updated." : "Your folder is in sync.";
+      text =
+          showDown && showUp
+              ? "Sending and receiving files."
+              : showDown
+                  ? "Receiving files from your team."
+                  : showUp ? "Sending files to your team." : "Your folder is in sync.<br>" + syncNote;
     } else if (state.startsWith("Waiting")) {
       head = "Connected";
       text = "Waiting for other devices.";
@@ -770,16 +838,21 @@ final class Popup extends JPanel {
     field(fingerprint).setVisible(false);
     fingerprint.setMaximumSize(new Dimension(280, 30));
     view.add(Box.createVerticalStrut(12));
-    for (JComponent c : new JComponent[] {toggle, title, detail, bar, flowFiles, flowSpeed, fingerprint}) {
+    for (JComponent c :
+        new JComponent[] {toggle, title, detail, downText, downBar, upText, upBar, fingerprint}) {
       c.setAlignmentX(CENTER_ALIGNMENT);
       view.add(c);
-      view.add(Box.createVerticalStrut(c == toggle ? 16 : c == bar ? 6 : 4));
+      view.add(Box.createVerticalStrut(c == toggle ? 16 : c instanceof Bar ? 8 : 4));
     }
-    for (JComponent c : new JComponent[] {bar, flowFiles, flowSpeed}) c.setVisible(false);
+    for (JComponent c : new JComponent[] {downText, downBar, upText, upBar}) c.setVisible(false);
     sync.setAlignmentX(CENTER_ALIGNMENT);
     sync.addActionListener(e -> syncClicked());
     // El botón va debajo del texto de estado.
     result.setAlignmentX(CENTER_ALIGNMENT);
+    for (JLabel l : new JLabel[] {result, downText, upText}) {
+      l.setHorizontalAlignment(SwingConstants.CENTER);
+      l.setMaximumSize(new Dimension(Integer.MAX_VALUE, l.getPreferredSize().height));
+    }
     view.add(Box.createVerticalStrut(8));
     view.add(sync);
     view.add(Box.createVerticalStrut(6));
@@ -1067,7 +1140,9 @@ final class Popup extends JPanel {
 
   private void updateNote(String text, boolean problem) {
     updateNote.setForeground(problem ? ERROR : MUTED);
-    updateNote.setText("<html><div style='text-align:center;width:250px'>" + text + "</div></html>");
+    // Sin HTML: el texto plano se centra exactamente con la etiqueta, y si no cabe se acorta.
+    updateNote.setText(text);
+    updateNote.setToolTipText(text);
   }
 
   /** El mismo estado en Ajustes (botón y barra) y en el pie del acceso (enlace corto). */

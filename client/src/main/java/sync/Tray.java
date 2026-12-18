@@ -258,7 +258,8 @@ final class Tray implements AutoCloseable, Popup.Host {
     }
     if (down < 512) down = 0;
     if (up < 512) up = 0;
-    return new Popup.Flow(a.doneFiles, a.leftFiles, a.fraction, down, up);
+    return new Popup.Flow(
+        a.doneFiles, a.leftFiles, a.fraction, down, up, a.upDone, a.upTotal, a.upFraction);
   }
 
   static Mood mood(boolean attached, boolean paused, String state, int busy) {
@@ -293,7 +294,9 @@ final class Tray implements AutoCloseable, Popup.Host {
         state,
         a == null ? 0 : a.busy,
         a == null ? java.util.List.of() : a.problems,
-        flow(a));
+        flow(a),
+        a != null && a.inSync,
+        a == null ? "" : a.syncNote);
     if (mood != Mood.BUSY && mood == shown) return;
     shown = mood;
     icon.setImage(image(mood.color, 64, Math.toRadians(frame * 30)));

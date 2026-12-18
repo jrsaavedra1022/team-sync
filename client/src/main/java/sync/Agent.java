@@ -77,6 +77,25 @@ final class Agent {
   volatile int doneFiles, leftFiles;
   /** Avance de la tanda, de 0 a 1, contando lo ya descargado de cada archivo en curso. */
   volatile double fraction;
+  /** Lo mismo para lo que se envía a los demás equipos. */
+  volatile int upDone, upTotal;
+
+  volatile double upFraction;
+  private double downPeak, upPeak;
+  private int announcedFiles, servedFiles;
+  /** Comprobación de que todos los equipos conectados tienen lo mismo. */
+  volatile boolean inSync;
+
+  /** Si no se pudo confirmar con algún equipo, qué pasa; vacío si todo va bien. */
+  volatile String syncNote = "";
+
+  private int missingFiles;
+  private long missingChecked, missingRetry;
+  private boolean verifySent;
+  private long verifyAt;
+  private final Map<String, Long> verified = new HashMap<>();
+  private final Map<String, String> owed = new HashMap<>();
+  private long lastServed;
   /** Bytes recibidos y enviados desde que arrancó; la ventana calcula la velocidad. */
   volatile long rxBytes, txBytes;
   /** Cuándo terminó la última tanda, o 0. */
@@ -148,7 +167,8 @@ final class Agent {
   }
 
   void report(String status) throws Exception {
-    busy = pending.size() + active.size();
+    // Mientras se compara con los demás equipos también se está trabajando.
+    busy = pending.size() + active.size() + (!inSync && !peers.isEmpty() ? 1 : 0);
     if (!status.equals(state)) {
       System.out.println(status);
       state = status;
@@ -157,6 +177,18 @@ final class Agent {
     m.put("reclaimedBytes", reclaimed);
     m.put("time", Instant.now().toString());
     m.put("state", status);
+    m.put(
+        "progress",
+        Map.of(
+            "done", doneFiles,
+            "left", leftFiles,
+            "fraction", fraction,
+            "rxBytes", rxBytes,
+            "txBytes", txBytes,
+            "upDone", upDone,
+            "upTotal", upTotal,
+            "inSync", inSync,
+            "syncNote", syncNote));
     m.put("onlinePeers", peers.size());
     // Contar recorre todo el índice: solo cuando cambió.
     if (counted != index.revision) {
@@ -310,8 +342,11 @@ final class Agent {
           maintain(now);
           if (syncNow) {
             // Sincronizar ahora: escaneo completo y, con cada par, intercambio de todo el índice
-            // aunque los resúmenes coincidan.
+            // aunque los resúmenes coincidan. Después hay que volver a confirmarlo con todos.
             syncNow = false;
+            verifySent = false;
+            inSync = false;
+            missingRetry = 0;
             refresh = true;
             index.stamps.clear();
             mismatches.clear();
@@ -388,6 +423,7 @@ final class Agent {
           }
           flush();
           progress(now);
+          verifySync(now);
           byte[] packet = inbox.poll(outbox.isEmpty() && !changed ? 180 : 5, TimeUnit.MILLISECONDS);
           for (int i = 0; packet != null && i < 64; i++) {
             space.release(packet.length);
@@ -555,6 +591,78 @@ final class Agent {
     return true;
   }
 
+  /** Sin nada que enviar ni recibir y sin novedades en los últimos segundos. */
+  private boolean settled(long now) {
+    return pending.isEmpty() && active.isEmpty() && outbox.isEmpty() && now - lastNews > 2500;
+  }
+
+  /**
+   * "Al día" solo se afirma cuando cada equipo conectado confirma que tiene la misma lista y
+   * nada pendiente. Mientras tanto la ventana dice que está comprobando.
+   */
+  private void verifySync(long now) throws Exception {
+    if (peers.isEmpty() || !settled(now)) {
+      verifySent = false;
+      inSync = false;
+      syncNote = "";
+      return;
+    }
+    // Lo que el índice da por recibido tiene que estar de verdad en el disco.
+    if (now - missingChecked >= (inSync ? 30_000 : 1000)) {
+      missingChecked = now;
+      missingFiles = index.missingOnDisk();
+    }
+    if (missingFiles > 0) {
+      verifySent = false;
+      inSync = false;
+      syncNote = missingFiles + (missingFiles == 1 ? " item" : " items") + " not downloaded yet.";
+      if (now >= missingRetry) {
+        // Se vuelve a pedir la lista completa a todos los equipos.
+        missingRetry = now + 15_000;
+        mismatches.clear();
+        nextExchange = 0;
+        nextFull = 0;
+        nextPeers = 0;
+      }
+      return;
+    }
+    if (!verifySent) {
+      verifySent = true;
+      verifyAt = now;
+      verified.clear();
+      syncNote = "";
+      for (String peer : peers.keySet())
+        send(peer, new Header("verify", null, index.summary()), new byte[0]);
+      inSync = false;
+      return;
+    }
+    // Quien tenía algo por confirmar y ya terminó, contesta ahora.
+    for (var it = owed.entrySet().iterator(); it.hasNext(); ) {
+      var e = it.next();
+      if (!peers.containsKey(e.getKey())) it.remove();
+      else if (e.getValue().equals(index.summary())) {
+        send(e.getKey(), new Header("verified", null, e.getValue()), new byte[0]);
+        it.remove();
+      } else it.remove();
+    }
+    verified.keySet().retainAll(peers.keySet());
+    int missing = 0;
+    for (String peer : peers.keySet()) if (!verified.containsKey(peer)) missing++;
+    if (missing == 0) {
+      inSync = true;
+      int n = peers.size();
+      syncNote = "Checked with " + n + (n == 1 ? " device." : " devices.");
+    } else if (now - verifyAt > 12_000) {
+      inSync = false;
+      syncNote =
+          missing == 1
+              ? "Could not confirm with 1 device."
+              : "Could not confirm with " + missing + " devices.";
+      // Se vuelve a intentar de vez en cuando.
+      if (now - verifyAt > 30_000) verifySent = false;
+    }
+  }
+
   void announce(String peer, Collection<Index.Entry> entries) throws Exception {
     // Primero los borrados, con el contenido antes que su carpeta. Después las carpetas nuevas, de
     // fuera hacia dentro, y al final los archivos.
@@ -570,7 +678,9 @@ final class Agent {
             .toList();
     if (ordered.isEmpty()) return;
     var queue = outbox.computeIfAbsent(peer, k -> new LinkedHashSet<>());
-    ordered.forEach(e -> queue.add(e.path()));
+    // Cada archivo nuevo que se anuncia a un equipo es algo que ese equipo va a pedir.
+    for (var e : ordered)
+      if (queue.add(e.path()) && !deleted.test(e) && !folder.test(e)) announcedFiles++;
   }
 
   void send(String peer, Header head, byte[] data) throws Exception {
@@ -618,6 +728,24 @@ final class Agent {
     } catch (tools.jackson.core.JacksonException e) {
       return;
     }
+    if (h != null && "verified".equals(h.kind)) {
+      if (h.digest != null && h.digest.equals(index.summary())) verified.put(peer, System.currentTimeMillis());
+      return;
+    }
+    if (h != null && "verify".equals(h.kind)) {
+      if (index.summary().equals(h.digest)) {
+        // Misma lista. Solo se confirma cuando este equipo tampoco tiene nada pendiente.
+        if (settled(System.currentTimeMillis())) send(peer, new Header("verified", null, h.digest), new byte[0]);
+        else owed.put(peer, h.digest);
+      } else if (System.currentTimeMillis() >= nextExchange
+          && !index.summary().equals(h.digest)
+          && worthExchanging(peer, h.digest)) {
+        nextExchange = System.currentTimeMillis() + 3000;
+        announce(peer, index.entries.values());
+        send(peer, new Header("fetch", null, index.summary()), new byte[0]);
+      }
+      return;
+    }
     if (h != null && "summary".equals(h.kind)) {
       if (quiet()
           && System.currentTimeMillis() >= nextExchange
@@ -660,7 +788,11 @@ final class Agent {
             index.stamps.remove(entry.path());
             block = null;
           }
-          if (block != null) txBytes += block.data().length;
+          if (block != null) {
+            txBytes += block.data().length;
+            lastServed = System.currentTimeMillis();
+            if (block.offset() + block.data().length >= block.size()) servedFiles++;
+          }
           if (block != null)
             send(
                 peer,
@@ -738,13 +870,28 @@ final class Agent {
     for (var t : active.values())
       if (t.download.total() > 0) partial += (double) t.download.offset() / t.download.total();
     int total = completed + leftFiles;
-    fraction = total == 0 ? 1 : Math.min(1, (completed + partial) / total);
+    // La barra solo avanza: si aparecen más archivos mientras tanto, espera en vez de retroceder.
+    double now100 = total == 0 ? 0 : Math.min(1, (completed + partial) / total);
+    if (downPeak >= 1 && leftFiles > 0) downPeak = now100;
+    downPeak = Math.max(downPeak, now100);
+    fraction = total == 0 ? 1 : downPeak;
     doneFiles = completed;
     // La tanda termina cuando no queda nada y pasan unos segundos sin novedades.
     if (leftFiles == 0 && completed > 0 && now - lastNews > 2500) {
       completed = 0;
       doneFiles = 0;
+      downPeak = 0;
       finishedAt = now;
+    }
+    int sent = servedFiles, planned = Math.max(announcedFiles, servedFiles);
+    upDone = sent;
+    upTotal = planned;
+    upPeak = Math.max(upPeak, planned == 0 ? 0 : Math.min(1, (double) sent / planned));
+    upFraction = planned == 0 ? 1 : upPeak;
+    if (planned > 0 && now - lastServed > 3000 && now - lastNews > 3000) {
+      announcedFiles = servedFiles = 0;
+      upDone = upTotal = 0;
+      upPeak = 0;
     }
   }
 

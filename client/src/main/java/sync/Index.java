@@ -320,6 +320,16 @@ final class Index {
     return path;
   }
 
+  /** Archivos y carpetas que el índice da por existentes y que no están en el disco. */
+  int missingOnDisk() {
+    int n = 0;
+    for (Entry e : entries.values()) {
+      if (main(e) == null || excluded.matches(e.path) || detached.contains(e.path)) continue;
+      if (!Files.exists(root.resolve(e.path), LinkOption.NOFOLLOW_LINKS)) n++;
+    }
+    return n;
+  }
+
   static String main(Entry e) {
     return e == null ? null : view(e.heads).main().flatMap(Version::sha256).orElse(null);
   }
