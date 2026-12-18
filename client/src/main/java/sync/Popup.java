@@ -606,7 +606,25 @@ final class Popup extends JPanel {
     row(form, label("Folder to sync", 12, MUTED), picker);
 
     row(form, userLabel, user);
-    row(form, passwordLabel, password);
+    var eye = button("");
+    eye.setIcon(new Eye(false));
+    eye.setBackground(FIELD);
+    eye.setBorder(new EmptyBorder(0, 10, 0, 10));
+    eye.setToolTipText("Show password");
+    eye.getAccessibleContext().setAccessibleName("Show or hide what you type");
+    final char hidden = password.getEchoChar();
+    eye.addActionListener(
+        e -> {
+          boolean show = password.getEchoChar() != 0;
+          password.setEchoChar(show ? 0 : hidden);
+          eye.setIcon(new Eye(show));
+          eye.setToolTipText(show ? "Hide password" : "Show password");
+        });
+    var secret = new JPanel(new BorderLayout(6, 0));
+    secret.setOpaque(false);
+    secret.add(password, BorderLayout.CENTER);
+    secret.add(eye, BorderLayout.EAST);
+    row(form, passwordLabel, secret);
     invite.addActionListener(
         e -> {
           boolean code = invite.isSelected();
@@ -1018,6 +1036,46 @@ final class Popup extends JPanel {
       setPreferredSize(null);
       apply(height());
       fit();
+    }
+  }
+
+  /** Ojo para mostrar lo escrito; tachado cuando se está viendo. */
+  private static final class Eye implements Icon {
+    private final boolean slashed;
+
+    Eye(boolean slashed) {
+      this.slashed = slashed;
+    }
+
+    public int getIconWidth() {
+      return 18;
+    }
+
+    public int getIconHeight() {
+      return 18;
+    }
+
+    public void paintIcon(Component c, Graphics graphics, int x, int y) {
+      var g = (Graphics2D) graphics.create();
+      g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+      g.translate(x, y);
+      g.setColor(MUTED);
+      g.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+      var lid = new Path2D.Double();
+      lid.moveTo(1, 9);
+      lid.quadTo(9, -1, 17, 9);
+      lid.quadTo(9, 19, 1, 9);
+      g.draw(lid);
+      g.fill(new Ellipse2D.Double(6.5, 6.5, 5, 5));
+      if (slashed) {
+        g.setColor(FIELD);
+        g.setStroke(new BasicStroke(4.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g.drawLine(3, 16, 15, 2);
+        g.setColor(MUTED);
+        g.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g.drawLine(3, 16, 15, 2);
+      }
+      g.dispose();
     }
   }
 
