@@ -35,7 +35,13 @@ final class ContentStore {
     throw new IllegalArgumentException("SYNC_MAX_FILE_MIB must be an integer from 1 to 4096");
   }
 
+  private static volatile long lastSpace;
+
   static void space(Path folder, long required) throws IOException {
+    long now = System.currentTimeMillis();
+    // Para archivos pequeños basta con mirar el espacio libre una vez por segundo.
+    if (required < 4 * MIB && now - lastSpace < 1000 && now >= lastSpace) return;
+    lastSpace = now;
     if (Files.getFileStore(folder).getUsableSpace() < RESERVE + required)
       throw new FileSystemException(
           folder.toString(), null, "Not enough disk space. 128 MiB are kept free.");
@@ -88,6 +94,15 @@ final class ContentStore {
   }
 
   void publish(Path source, Path dest, String expected, BeforePublish guard) throws IOException {
+    publish(source, dest, expected, guard, true);
+  }
+
+  /**
+   * Con {@code durable} falso no se espera al disco. Solo para objetos pequeños: su contenido se
+   * comprueba al usarlo, y uno dañado por un corte de luz se descarta y se vuelve a pedir.
+   */
+  void publish(Path source, Path dest, String expected, BeforePublish guard, boolean durable)
+      throws IOException {
     if (!Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS) || Files.size(source) > limit)
       throw new IOException("Object missing or above the configured limit");
     Path parent = Files.createDirectories(dest.getParent());
@@ -97,9 +112,13 @@ final class ContentStore {
       String actual;
       try (var channel = FileChannel.open(tmp, WRITE)) {
         actual = stream(source, java.nio.channels.Channels.newOutputStream(channel), limit);
-        channel.force(true);
+        if (durable) channel.force(true);
       }
-      if (!expected.equals(actual)) throw new IOException("The fingerprint changed during the copy");
+      if (!expected.equals(actual)) {
+        // Si lo dañado es un objeto guardado, se descarta para que se vuelva a descargar.
+        if (source.startsWith(objects)) Files.deleteIfExists(source);
+        throw new IOException("The fingerprint changed during the copy");
+      }
       guard.validate();
       Files.move(tmp, dest, ATOMIC_MOVE, REPLACE_EXISTING);
     } finally {
@@ -108,7 +127,13 @@ final class ContentStore {
   }
 
   void snapshot(Path source, String digest) throws IOException {
-    if (!contains(digest)) publish(source, object(digest), digest);
+    if (!contains(digest))
+      publish(source, object(digest), digest, () -> {}, Files.size(source) >= BLOCK);
+  }
+
+  /** Quita un objeto dañado para que se vuelva a pedir. */
+  void discard(String key) throws IOException {
+    Files.deleteIfExists(object(key));
   }
 
   boolean partialAboveLimit(String key) throws IOException {
@@ -198,6 +223,18 @@ final class ContentStore {
         throw new IOException("Invalid or out-of-order block");
       total = block.size;
       space(partials, block.data.length);
+      if (offset == 0 && block.data.length == block.size) {
+        // Un solo bloque: no hay nada que reanudar. Se comprueba aquí y no se espera al disco.
+        if (!key.equals(block.checksum)) throw new IOException("Final SHA-256 mismatch. Download discarded.");
+        try (var out = FileChannel.open(part, CREATE, TRUNCATE_EXISTING, WRITE, LinkOption.NOFOLLOW_LINKS)) {
+          var b = ByteBuffer.wrap(block.data);
+          while (b.hasRemaining()) out.write(b);
+        }
+        Files.move(part, target, ATOMIC_MOVE, REPLACE_EXISTING);
+        Files.deleteIfExists(ledger);
+        offset = block.size;
+        return true;
+      }
       append(part, block.data);
       if (block.data.length == BLOCK) append(ledger, HexFormat.of().parseHex(block.checksum));
       offset += block.data.length;

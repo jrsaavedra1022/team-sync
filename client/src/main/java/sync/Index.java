@@ -112,7 +112,14 @@ final class Index {
     Files.createDirectories(store);
     try (var files = Files.list(store)) {
       for (Path f : files.filter(x -> x.toString().endsWith(".json")).toList()) {
-        Entry e = JSON.readValue(f.toFile(), Entry.class);
+        Entry e;
+        try {
+          e = JSON.readValue(f.toFile(), Entry.class);
+        } catch (RuntimeException broken) {
+          // Un corte de luz puede dejarlo a medias. Se vuelve a recibir de los demás equipos.
+          Files.deleteIfExists(f);
+          continue;
+        }
         entries.put(e.path, e);
         for (var v : e.heads) sequence = Math.max(sequence, v.clock().getOrDefault(id, 0L));
       }
@@ -122,8 +129,17 @@ final class Index {
     for (var e : entries.values())
       if (main(e) != null) aliases.put(e.path.toLowerCase(Locale.ROOT), e.path);
     purge(Client.trashDays);
+    Journal pending = null;
     if (Files.exists(journal)) {
-      Journal j = JSON.readValue(journal.toFile(), Journal.class);
+      try {
+        pending = JSON.readValue(journal.toFile(), Journal.class);
+      } catch (RuntimeException broken) {
+        // Quedó a medias antes de tocar el archivo: no hay nada que recuperar.
+        Files.deleteIfExists(journal);
+      }
+    }
+    if (pending != null) {
+      Journal j = pending;
       String path = j.after.path;
       String actual = readHash(checked(path));
       if (Objects.equals(actual, main(j.after))) commit(j.after, false);
@@ -144,7 +160,8 @@ final class Index {
       detached.addAll(Arrays.asList(JSON.readValue(file.toFile(), String[].class)));
     var counter = HOME.resolve("sequence");
     if (Files.exists(counter))
-      sequence = Math.max(sequence, Long.parseLong(Files.readString(counter)));
+      reserved = Math.max(reserved, Long.parseLong(Files.readString(counter).trim()));
+    sequence = Math.max(sequence, reserved);
     boolean changed = false;
     for (String path : List.copyOf(entries.keySet())) {
       if (excluded.matches(path)) changed |= detached.add(path);
@@ -241,8 +258,17 @@ final class Index {
     Files.deleteIfExists(HOME.resolve("excluded.json"));
   }
 
+  private long lastRootCheck;
+
+  /**
+   * Con cientos de archivos por segundo no hace falta mirar el disco en cada uno: se comprueba a lo
+   * sumo una vez por segundo. Los borrados siguen llamando a {@link #validateRoot()} cada vez.
+   */
   void checkRoot() throws IOException {
+    long now = System.currentTimeMillis();
+    if (now - lastRootCheck < 1000 && now >= lastRootCheck) return;
     validateRoot();
+    lastRootCheck = now;
     if (Files.getFileStore(root).getUsableSpace() < 128L * 1024 * 1024
         || Files.getFileStore(HOME).getUsableSpace() < 128L * 1024 * 1024)
       throw new IOException("Less than 128 MiB free. Sync stopped.");
@@ -309,8 +335,23 @@ final class Index {
     return hash(path.getBytes(java.nio.charset.StandardCharsets.UTF_8));
   }
 
+  /** Hasta dónde se ha reservado el contador, guardado en disco. Así el índice no necesita esperar. */
+  private long reserved;
+
+  private long next() throws IOException {
+    if (++sequence > reserved) {
+      reserved = sequence + 1000;
+      save(
+          HOME.resolve("sequence"),
+          Long.toString(reserved).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+    return sequence;
+  }
+
   void commit(Entry e, boolean announce) throws IOException {
-    save(store.resolve(pathHash(e.path) + ".json"), JSON.writeValueAsBytes(e));
+    // No se espera al disco: si un corte de luz lo estropea, el archivo se vuelve a anotar o a
+    // recibir, y el contador ya está reservado por delante en disco.
+    saveFast(store.resolve(pathHash(e.path) + ".json"), JSON.writeValueAsBytes(e));
     summary = null;
     revision++;
     entries.put(e.path, e);
@@ -397,7 +438,7 @@ final class Index {
       archive(old);
     }
     long mtime = exists ? Files.getLastModifiedTime(f).toMillis() : System.currentTimeMillis();
-    var v = edit(bases, id, ++sequence, mtime, Optional.ofNullable(digest));
+    var v = edit(bases, id, next(), mtime, Optional.ofNullable(digest));
     commit(new Entry(path, Set.of(v)), true);
     if (!Objects.equals(digest, main(old))) record(old, path);
   }
@@ -408,7 +449,7 @@ final class Index {
         Files.isDirectory(f, LinkOption.NOFOLLOW_LINKS) && exactName(f) ? FOLDER : null;
     if (Objects.equals(now, main(old))) return;
     var bases = old == null ? Set.<Version>of() : old.heads;
-    var v = edit(bases, id, ++sequence, System.currentTimeMillis(), Optional.ofNullable(now));
+    var v = edit(bases, id, next(), System.currentTimeMillis(), Optional.ofNullable(now));
     commit(new Entry(path, Set.of(v)), true);
   }
 
@@ -658,7 +699,7 @@ final class Index {
     if (Files.isDirectory(f, LinkOption.NOFOLLOW_LINKS)) return Set.of();
     if (!Objects.equals(main(next), main(old))) {
       if (!Objects.equals(readHash(f), main(old))) return Set.of();
-      save(journal, JSON.writeValueAsBytes(new Journal(old, next)));
+      saveFast(journal, JSON.writeValueAsBytes(new Journal(old, next)));
       if (main(next) == null) {
         if (Files.exists(f) && exactName(f))
           try {

@@ -2,6 +2,13 @@
 
 ## Sin publicar
 
+- **Actualización desde el cliente.** En Ajustes, **Check for updates** consulta la última versión publicada en GitHub. Con **Update** descarga el jar, comprueba su SHA-256 y su versión, cierra el programa y lo abre otra vez con la versión nueva. Muestra el avance con una barra y el porcentaje real, y la ventana se abre sola al volver. Si la nueva no arranca, vuelve a la anterior. También se puede buscar desde la pantalla de acceso, sin iniciar sesión, y con `java -jar team-sync.jar update`.
+- La ventana muestra una barra de avance con el número de archivos y la velocidad de bajada y subida mientras sincroniza, y "Your folder is in sync." al terminar.
+- Sincronizar muchos archivos pequeños es más rápido: los archivos de un solo bloque no esperan al disco, la comprobación de la carpeta y del espacio libre se hace una vez por segundo y se descargan hasta 16 archivos a la vez.
+- La versión del cliente aparece abajo a la izquierda, también en la pantalla de acceso.
+- La ventana ya no se cierra al hacer clic fuera: se cierra con la X de arriba a la derecha o con Esc.
+- El servidor y la carpeta salen vacíos la primera vez, sin valores por defecto.
+- La página de descarga incluye una sección para crear tu usuario y contraseña y obtener el fragmento que va en la configuración del servidor. El cálculo se hace en el navegador.
 - Los nombres de archivo y carpeta pueden tener hasta 255 caracteres (antes 240), el máximo que admiten los sistemas de archivos, y la ruta completa hasta 1024.
 
 ## 0.5.1

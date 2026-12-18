@@ -31,6 +31,12 @@ java -jar .\client\build\libs\team-sync.jar
 
 Para distribuir el cliente, copia únicamente `team-sync.jar` a una máquina con Java 21. Cada equipo debe generar su propia identidad. Nunca copies `client.json` ni el directorio privado de otro participante.
 
+## Actualizar el cliente
+
+La versión instalada aparece abajo a la izquierda de la ventana. En la pantalla de acceso, a la derecha del pie, hay un enlace **Check for updates** que funciona sin iniciar sesión. Con perfil, en la configuración, **Check for updates** consulta la última versión publicada en GitHub. Si hay una nueva, el botón pasa a **Update to X**: descarga el jar, comprueba su SHA-256 y su versión, muestra una barra con el avance, cierra el programa y lo abre otra vez con su ventana, sin repetir el acceso. Si la versión nueva no arranca en unos segundos, vuelve a la anterior (queda una copia como `team-sync.jar.old`). El resultado se anota en `update.log` del perfil. Sin ventana: `java -jar team-sync.jar update`.
+
+Solo se ofrecen versiones publicadas como release de GitHub, y el cliente debe ejecutarse desde `team-sync.jar`. Con otra dirección de GitHub, usa `SYNC_UPDATE_REPO`.
+
 ## Registro
 
 1. Si recibiste el JAR, ábrelo con doble clic o ejecuta `java -jar team-sync.jar` desde su directorio. Aparece el icono junto al reloj y, si todavía no hay perfil, la ventana de acceso.
@@ -51,7 +57,7 @@ El administrador determina el grupo al emitir la invitación. Cada perfil sincro
 - Con perfil, muestra un interruptor para conectar y desconectar y, debajo, **Sync now**.
 - La ruedita de abajo a la derecha abre la configuración. Permite cambiar el servidor y el nombre del equipo. Para otro usuario o carpeta, **Change user or folder** desvincula el equipo y vuelve al acceso. Los archivos se quedan donde están y el estado anterior se aparta en una carpeta `anterior-…` del perfil.
 
-El color del icono indica el estado: azul conectado (gira mientras transfiere), ámbar esperando a otros equipos o sin configurar, gris desconectado y rojo si hay un error de conexión. La ventana se oculta con Esc, con otro clic en el icono o, ya registrado, al hacer clic fuera. Para salir usa el menú del clic derecho, que ofrece **Connect** o **Disconnect**, **Sync now**, **Open** y **Quit**.
+El color del icono indica el estado: azul conectado (gira mientras transfiere), ámbar esperando a otros equipos o sin configurar, gris desconectado y rojo si hay un error de conexión. La ventana se oculta con la X de arriba a la derecha o con Esc. Un clic en el icono la trae al frente si ya está abierta; hacer clic fuera no la cierra. Para salir usa el menú del clic derecho, que ofrece **Connect** o **Disconnect**, **Sync now**, **Open** y **Quit**.
 
 - **Sync now** adelanta el escaneo completo de la carpeta, envía el resumen a los pares conectados y, si no había conexión, salta la espera del reintento. Sin otro equipo conectado no hay con quién sincronizar y el estado será "Esperando otros equipos".
 - **Disconnect** cierra la conexión y deja de vigilar la carpeta. Al conectar se reconcilian los cambios de ambos lados, y los borrados hechos mientras tanto se propagan igual que cualquier otro.

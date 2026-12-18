@@ -683,9 +683,43 @@ def phase_long_names():
     check("borrar nombres y rutas largas", 240)
 
 
+def timed(name, seconds=300):
+    start = time.time()
+    ok, pending = wait_until(lambda: model, seconds, 0)
+    took = time.time() - start
+    if ok:
+        log(f"OK    {name}  ({took:.1f}s)")
+    else:
+        fail(name, [f"c{i:02d}: {d}" for i, d in list(pending.items())[:2]])
+        realign()
+    return took
+
+
+def phase_transfer():
+    """Velocidad: tiempo real hasta que el otro equipo lo tiene, sin la espera de estabilidad."""
+    r = random.Random(3)
+    total = 0
+    for n in range(400):
+        data = r.randbytes(r.randint(2_000, 56_000))
+        total += len(data)
+        put(1, f"carpeta/d{n % 20:02d}/archivo{n:03d}.dat", data)
+    took = timed(f"400 archivos pequeños ({total / 1e6:.1f} MB)")
+    log(f"      {400 / took:.1f} archivos/s, {total / 1e6 / took:.2f} MB/s")
+    big = 0
+    for n in range(3):
+        data = r.randbytes(3_700_000)
+        big += len(data)
+        put(1, f"grandes/g{n}.bin", data)
+    took = timed(f"3 archivos grandes ({big / 1e6:.1f} MB)")
+    log(f"      {big / 1e6 / took:.2f} MB/s")
+    rm(1, "carpeta")
+    rm(1, "grandes")
+    timed("borrar todo")
+
+
 PHASES = [phase_types, phase_updates, phase_deletes, phase_renames, phase_empty_folders,
           phase_full_folders, phase_bulk, phase_parallel_own, phase_conflicts, phase_chaos,
-          phase_offline, phase_new_device, phase_server_restart, phase_recovery, phase_long_names]
+          phase_offline, phase_new_device, phase_server_restart, phase_recovery, phase_long_names, phase_transfer]
 
 
 def main():

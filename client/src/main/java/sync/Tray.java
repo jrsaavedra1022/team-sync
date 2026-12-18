@@ -4,6 +4,8 @@ import java.awt.*;
 import java.awt.event.*;
 import java.awt.geom.*;
 import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import javax.swing.JDialog;
@@ -44,9 +46,11 @@ final class Tray implements AutoCloseable, Popup.Host {
   private final MenuItem now = new MenuItem("Sync now");
   private final Timer timer;
   private volatile Agent agent;
+  private long lastRx, lastTx, lastTick;
+  private double down, up;
+  private Agent measured;
   private Mood shown;
   private int frame = -1;
-  private long hiddenAt;
 
   /** Devuelve null, con un aviso, si el sistema no tiene bandeja. */
   static Tray create(CompletableFuture<Client.Profile> ready) {
@@ -66,18 +70,9 @@ final class Tray implements AutoCloseable, Popup.Host {
     popup = new Popup(this, ready.getNow(null));
     popup.toggle.addActionListener(e -> connect());
     window.setUndecorated(true);
-    window.setAlwaysOnTop(true);
+    // La ventana se queda hasta que se cierra con la X, con Esc o desde el menú del icono.
     window.setContentPane(popup);
     window.pack();
-    window.addWindowFocusListener(
-        new WindowAdapter() {
-          @Override
-          public void windowLostFocus(WindowEvent e) {
-            // Un clic fuera la cierra. Solo se queda mientras está abierto el selector de carpetas,
-            // que es cuando deja de estar siempre encima.
-            if (window.isAlwaysOnTop()) hide();
-          }
-        });
     var open = new MenuItem("Open");
     var quit = new MenuItem("Quit");
     status.setEnabled(false);
@@ -102,16 +97,20 @@ final class Tray implements AutoCloseable, Popup.Host {
           @Override
           public void mouseClicked(MouseEvent e) {
             if (e.getButton() != MouseEvent.BUTTON1) return;
-            // El propio clic quita el foco a la ventana: no la reabras justo después.
-            if (window.isVisible()) hide();
-            else if (System.currentTimeMillis() - hiddenAt > 300) show();
+            // Si ya está abierta, solo se trae al frente: se cierra con la X.
+            show();
           }
         });
     tray.add(icon);
     timer = new Timer(250, e -> refresh());
     timer.start();
-    // Sin perfil, la ventana de acceso aparece al arrancar.
-    if (!ready.isDone()) SwingUtilities.invokeLater(this::show);
+    // Sin perfil, la ventana de acceso aparece al arrancar. Tras una actualización, también.
+    boolean updated = false;
+    try {
+      updated = Files.deleteIfExists(Client.HOME.resolve("opened-after-update"));
+    } catch (IOException ignored) {
+    }
+    if (!ready.isDone() || updated) SwingUtilities.invokeLater(this::show);
   }
 
   void attach(Agent a) {
@@ -184,6 +183,12 @@ final class Tray implements AutoCloseable, Popup.Host {
 
   /** Muestra la ventana en la esquina del área útil, junto a la bandeja. */
   private void show() {
+    if (window.isVisible()) {
+      // Ya está abierta: no se pierde dónde se estaba, solo se trae al frente.
+      window.toFront();
+      window.requestFocus();
+      return;
+    }
     popup.home();
     window.pack();
     place();
@@ -217,7 +222,6 @@ final class Tray implements AutoCloseable, Popup.Host {
   @Override
   public void hide() {
     if (!window.isVisible()) return;
-    hiddenAt = System.currentTimeMillis();
     window.setVisible(false);
   }
 
@@ -225,6 +229,36 @@ final class Tray implements AutoCloseable, Popup.Host {
   public void quit() {
     close();
     System.exit(0);
+  }
+
+  /** Velocidad suavizada y avance de la tanda actual. */
+  private Popup.Flow flow(Agent a) {
+    long now = System.nanoTime();
+    if (a == null) {
+      measured = null;
+      down = up = 0;
+      return Popup.Flow.NONE;
+    }
+    long rx = a.rxBytes, tx = a.txBytes;
+    if (a != measured) {
+      measured = a;
+      lastRx = rx;
+      lastTx = tx;
+      lastTick = now;
+      down = up = 0;
+    }
+    double seconds = (now - lastTick) / 1e9;
+    if (seconds >= 0.2) {
+      // Media móvil: la velocidad no salta a cada bloque.
+      down += 0.3 * ((rx - lastRx) / seconds - down);
+      up += 0.3 * ((tx - lastTx) / seconds - up);
+      lastRx = rx;
+      lastTx = tx;
+      lastTick = now;
+    }
+    if (down < 512) down = 0;
+    if (up < 512) up = 0;
+    return new Popup.Flow(a.doneFiles, a.leftFiles, a.fraction, down, up);
   }
 
   static Mood mood(boolean attached, boolean paused, String state, int busy) {
@@ -254,7 +288,12 @@ final class Tray implements AutoCloseable, Popup.Host {
     now.setEnabled(a != null && !paused);
     icon.setToolTip("Team Sync · " + text);
     popup.update(
-        a != null, paused, state, a == null ? 0 : a.busy, a == null ? java.util.List.of() : a.problems);
+        a != null,
+        paused,
+        state,
+        a == null ? 0 : a.busy,
+        a == null ? java.util.List.of() : a.problems,
+        flow(a));
     if (mood != Mood.BUSY && mood == shown) return;
     shown = mood;
     icon.setImage(image(mood.color, 64, Math.toRadians(frame * 30)));

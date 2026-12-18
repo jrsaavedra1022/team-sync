@@ -26,6 +26,17 @@
   pre { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 14px; overflow-x:auto; }
   code { font-family:Consolas,monospace; overflow-wrap:anywhere; }
   a { color:var(--blue); }
+  label { display:block; font-size:13px; color:var(--muted); margin:12px 0 4px; }
+  input[type=text], input[type=password] { width:100%; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:9px 11px; font:15px Consolas,monospace; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-top:14px; }
+  button.button { border:0; cursor:pointer; font-size:15px; margin:0; padding:11px 22px; }
+  button.button:disabled { opacity:.5; cursor:wait; }
+  button.ghost { background:transparent; border:1px solid var(--line); color:var(--text); border-radius:6px; padding:6px 12px; cursor:pointer; font-size:13px; }
+  button.ghost:hover { border-color:var(--blue); }
+  .out { margin-top:18px; display:none; }
+  .out pre { margin:6px 0 8px; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .warn { border-left:3px solid #e0a030; padding:2px 12px; }
+  .err { color:#ff7b7b; margin:8px 0 0; min-height:1.4em; }
   footer { border-top:1px solid var(--line); margin-top:48px; padding-top:18px; font-size:14px; }
 </style>
 </head>
@@ -56,7 +67,7 @@
 
   <h2>Cómo empezar</h2>
   <ol>
-    <li>Pide a quien administra tu grupo la <strong>dirección del servidor</strong> y tu <strong>usuario y contraseña</strong> (o un código de invitación). Esta página no incluye un servidor.</li>
+    <li>Pide a quien administra tu grupo la <strong>dirección del servidor</strong>. Tu <strong>usuario y contraseña</strong> los creas tú en la sección de más abajo y solo le envías el fragmento que resulta, o él te da un código de invitación. Esta página no incluye un servidor.</li>
     <li>Instala <a href="https://adoptium.net/temurin/releases/?version=21">Java 21</a>.</li>
     <li>Descarga el zip, descomprímelo y abre <strong>team-sync.jar</strong> con doble clic. Aparecerá un icono junto al reloj. Si no se abre, ejecuta en esa carpeta:
       <pre><code>java -jar team-sync.jar</code></pre></li>
@@ -71,10 +82,109 @@
     <li>Todos los miembros del grupo pueden modificar y borrar archivos.</li>
   </ul>
 
+  <h2>Crea tu usuario y contraseña</h2>
+  <p>Escribe el usuario y la contraseña que quieres usar, o marca la casilla para que la página genere una aleatoria, y pulsa <strong>Generar</strong>. Envía a quien administra el servidor <strong>solo el fragmento</strong>: contiene tu usuario y una huella de la contraseña, nunca la contraseña. Esa persona lo agrega a la lista <code>users</code> de tu grupo en el archivo de configuración del servidor (<a href="https://github.com/jrsaavedra1022/team-sync/blob/main/docs/despliegue.md">guía de despliegue</a>). Después entras en el cliente con tu usuario y tu contraseña.</p>
+  <div class="card">
+    <label for="gu">Usuario (minúsculas, números, punto, guion; hasta 32)</label>
+    <input id="gu" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ana" maxlength="32">
+    <label for="gp">Contraseña (12 a 256 caracteres)</label>
+    <input id="gp" type="password" autocomplete="new-password" placeholder="Escribe la contraseña">
+    <label><input id="ggen" type="checkbox"> Generar una contraseña aleatoria</label>
+    <div class="row">
+      <button class="button" id="gb" type="button">Generar</button>
+      <span class="small" id="gs"></span>
+    </div>
+    <p class="err" id="ge" role="alert"></p>
+    <div class="out" id="go">
+      <div id="gpw">
+        <p class="warn"><strong>Guarda tu contraseña ahora.</strong> No se almacena en ningún sitio y esta página no puede volver a mostrarla. La necesitarás para entrar en el cliente.</p>
+        <label>Contraseña de <span id="gname"></span></label>
+        <pre><code id="gpass"></code></pre>
+        <button class="ghost" type="button" data-copy="gpass">Copiar contraseña</button>
+      </div>
+      <label>Fragmento para enviar a quien administra el servidor (no incluye tu contraseña)</label>
+      <pre><code id="gjson"></code></pre>
+      <button class="ghost" type="button" data-copy="gjson">Copiar fragmento</button>
+    </div>
+    <p class="small">Todo se calcula en tu navegador: la contraseña y el resultado no se envían a ningún servidor ni se guardan. Aun así, usa un equipo de confianza y una contraseña que no hayas usado en otro sitio.</p>
+  </div>
+
   <footer>
     <p><a href="https://github.com/jrsaavedra1022/team-sync">Código fuente y documentación</a> · Licencia MIT</p>
     <p class="small">SHA-256 de team-sync.zip: <code>@SHA256@</code></p>
   </footer>
 </main>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var hex = function (bytes) {
+    return Array.prototype.map.call(new Uint8Array(bytes), function (b) { return ("0" + b.toString(16)).slice(-2); }).join("");
+  };
+  // Igual que secrets.token_urlsafe(18): 18 bytes al azar en base64 seguro para URL.
+  function randomPassword() {
+    var raw = crypto.getRandomValues(new Uint8Array(18)), text = "";
+    for (var i = 0; i < raw.length; i++) text += String.fromCharCode(raw[i]);
+    return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+  // Mismo formato que valida el servidor: sal(16 bytes, hex):PBKDF2-SHA256 de 600 000 vueltas.
+  window.teamSyncHash = async function (password, saltBytes) {
+    var salt = saltBytes || crypto.getRandomValues(new Uint8Array(16));
+    var key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+    var bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: salt, iterations: 600000 }, key, 256);
+    return hex(salt) + ":" + hex(bits);
+  };
+  $("ggen").addEventListener("change", function () {
+    // Con la casilla marcada la contraseña la genera la página y el campo sobra.
+    $("gp").disabled = this.checked;
+    $("gp").style.opacity = this.checked ? ".4" : "1";
+    if (!this.checked) $("gp").focus();
+  });
+  $("gb").addEventListener("click", async function () {
+    var user = $("gu").value.trim(), own = !$("ggen").checked, password;
+    $("ge").textContent = "";
+    $("go").style.display = "none";
+    if (!/^[a-z0-9][a-z0-9._-]{0,31}$/.test(user)) {
+      $("ge").textContent = "El usuario usa minúsculas, números, punto y guion, y empieza por letra o número.";
+      return;
+    }
+    if (own) {
+      password = $("gp").value;
+      if (password.length < 12 || password.length > 256) {
+        $("ge").textContent = "La contraseña debe tener de 12 a 256 caracteres.";
+        return;
+      }
+    } else password = randomPassword();
+    if (!window.crypto || !crypto.subtle) {
+      $("ge").textContent = "Este navegador no permite calcularlo. Abre la página con https.";
+      return;
+    }
+    $("gb").disabled = true;
+    $("gs").textContent = "Calculando…";
+    try {
+      var hash = await window.teamSyncHash(password);
+      $("gname").textContent = user;
+      // La contraseña escrita la conoce quien la escribió: solo se muestra la generada.
+      $("gpw").style.display = own ? "none" : "block";
+      $("gpass").textContent = own ? "" : password;
+      $("gjson").textContent = JSON.stringify({ user: user, passwordHash: hash }, null, 2);
+      $("go").style.display = "block";
+      if (own) $("gp").value = "";
+    } catch (e) {
+      $("ge").textContent = "No se pudo calcular: " + e.message;
+    } finally {
+      $("gb").disabled = false;
+      $("gs").textContent = "";
+    }
+  });
+  document.querySelectorAll("button[data-copy]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var text = $(b.getAttribute("data-copy")).textContent, label = b.textContent;
+      var done = function () { b.textContent = "Copiado"; setTimeout(function () { b.textContent = label; }, 1500); };
+      if (navigator.clipboard) navigator.clipboard.writeText(text).then(done, function () { b.textContent = "Selecciónalo y copia con Ctrl+C"; });
+      else b.textContent = "Selecciónalo y copia con Ctrl+C";
+    });
+  });
+})();
+</script>
 </body>
 </html>

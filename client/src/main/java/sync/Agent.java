@@ -24,8 +24,11 @@ final class Agent {
     }
   }
 
-  static final int WINDOW = 4;
-  static final int MAX_ACTIVE = 8;
+  /** Bloques pedidos por adelantado en cada descarga, y tope entre todas ellas. */
+  static final int WINDOW = 8;
+
+  static final int MAX_OUTSTANDING = 32;
+  static final int MAX_ACTIVE = 16;
 
   static final class Transfer {
     final Index.Entry entry;
@@ -68,6 +71,18 @@ final class Agent {
   private boolean refresh;
   private long lastScan;
   private boolean changed;
+
+  // Avance de lo que se está recibiendo, para la ventana. Solo los escribe el hilo del agente.
+  /** Archivos recibidos en la tanda actual, y los que quedan. */
+  volatile int doneFiles, leftFiles;
+  /** Avance de la tanda, de 0 a 1, contando lo ya descargado de cada archivo en curso. */
+  volatile double fraction;
+  /** Bytes recibidos y enviados desde que arrancó; la ventana calcula la velocidad. */
+  volatile long rxBytes, txBytes;
+  /** Cuándo terminó la última tanda, o 0. */
+  volatile long finishedAt;
+
+  private int completed;
   /** Entradas pendientes de anunciar a cada par. Repetir un anuncio no alarga la cola. */
   private final Map<String, LinkedHashSet<String>> outbox = new HashMap<>();
   /** Última vez que llegó o se pidió algo nuevo, y cuándo se puede volver a comparar todo. */
@@ -372,6 +387,7 @@ final class Agent {
             nextReport = now + 3000;
           }
           flush();
+          progress(now);
           byte[] packet = inbox.poll(outbox.isEmpty() && !changed ? 180 : 5, TimeUnit.MILLISECONDS);
           for (int i = 0; packet != null && i < 64; i++) {
             space.release(packet.length);
@@ -634,6 +650,17 @@ final class Agent {
             && local.heads().stream()
                 .anyMatch(v -> v.sha256().filter(h.digest::equals).isPresent())) {
           var block = index.content.read(h.digest, h.offset);
+          // Un objeto de un solo bloque se comprueba gratis. Si un corte de luz lo dañó, se
+          // descarta y se vuelve a crear en el siguiente escaneo.
+          if (block != null
+              && block.offset() == 0
+              && block.data().length == block.size()
+              && !block.checksum().equals(h.digest)) {
+            index.content.discard(h.digest);
+            index.stamps.remove(entry.path());
+            block = null;
+          }
+          if (block != null) txBytes += block.data().length;
           if (block != null)
             send(
                 peer,
@@ -667,6 +694,7 @@ final class Agent {
     }
     byte[] data = new byte[packet.remaining()];
     packet.get(data);
+    rxBytes += data.length;
     var block = new ContentStore.Block(h.size, h.offset, data, h.checksum);
     boolean done = t.download.accept(block);
     t.lastProgress = System.nanoTime();
@@ -675,6 +703,7 @@ final class Agent {
     if (done) {
       active.remove(r);
       pending.remove(r);
+      completed++;
       System.out.println("Received: " + r.path + " (" + h.size + " bytes)");
       accept(peer, t.entry);
     } else requestWindow(r, t);
@@ -688,9 +717,34 @@ final class Agent {
             ? t.download.offset() + 1
             : Math.min(
                 t.download.total(), t.download.offset() + (long) WINDOW * ContentStore.BLOCK);
-    while (t.requested < end) {
+    // Cada descarga pide siempre su primer bloque; el resto, mientras no haya demasiado en camino.
+    while (t.requested < end && (t.requested <= t.download.offset() || outstanding() < MAX_OUTSTANDING)) {
       send(r.peer, new Header("get", t.entry, r.digest, t.requested, 0, null), new byte[0]);
       t.requested += ContentStore.BLOCK;
+    }
+  }
+
+  private int outstanding() {
+    long blocks = 0;
+    for (var t : active.values())
+      blocks += (t.requested - t.download.offset() + ContentStore.BLOCK - 1) / ContentStore.BLOCK;
+    return (int) blocks;
+  }
+
+  /** Recalcula el avance que ve la ventana. Es barato: como mucho hay MAX_ACTIVE descargas. */
+  private void progress(long now) {
+    leftFiles = pending.size();
+    double partial = 0;
+    for (var t : active.values())
+      if (t.download.total() > 0) partial += (double) t.download.offset() / t.download.total();
+    int total = completed + leftFiles;
+    fraction = total == 0 ? 1 : Math.min(1, (completed + partial) / total);
+    doneFiles = completed;
+    // La tanda termina cuando no queda nada y pasan unos segundos sin novedades.
+    if (leftFiles == 0 && completed > 0 && now - lastNews > 2500) {
+      completed = 0;
+      doneFiles = 0;
+      finishedAt = now;
     }
   }
 
@@ -706,6 +760,7 @@ final class Agent {
       if (e == null) continue;
       if (index.content.contains(r.digest)) {
         pending.remove(r);
+        completed++;
         receive(e);
         continue;
       }

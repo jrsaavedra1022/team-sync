@@ -134,6 +134,21 @@ public class Client {
     }
   }
 
+  /**
+   * Igual que {@link #save}, pero sin esperar a que el disco confirme. Para lo que se puede
+   * reconstruir si un corte de luz lo deja a medias: el índice y el diario de cada archivo.
+   */
+  static void saveFast(Path file, byte[] bytes) throws IOException {
+    Files.createDirectories(file.getParent());
+    var temp = Files.createTempFile(file.getParent(), ".sync-tmp-", ".part");
+    try {
+      Files.write(temp, bytes);
+      Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+    } finally {
+      Files.deleteIfExists(temp);
+    }
+  }
+
   static String prompt(String text) throws Exception {
     System.out.print(text + " > ");
     System.out.flush();
@@ -361,7 +376,13 @@ public class Client {
 
   public static void main(String[] args) throws Exception {
     if (args.length > 0 && args[0].equals("help")) {
-      System.out.println("tray | web | join | run | status | resolve <relative-path>");
+      System.out.println("tray | web | join | run | status | update | resolve <relative-path>");
+      return;
+    }
+    Updater.launchArgs = args;
+    // El proceso auxiliar de una actualización: no toca el perfil ni arranca nada más.
+    if (args.length > 5 && args[0].equals("apply-update")) {
+      Updater.apply(args);
       return;
     }
     String action = args.length == 0 ? "tray" : args[0];
@@ -374,6 +395,20 @@ public class Client {
     if (Files.getFileStore(HOME).supportsFileAttributeView("posix"))
       Files.setPosixFilePermissions(
           HOME, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+    if (action.equals("update")) {
+      var release = Updater.latest();
+      if (release == null || !Updater.newer(release.version(), Updater.current())) {
+        System.out.println("Team Sync " + Updater.current() + " is the latest version.");
+        return;
+      }
+      if (!Updater.supported()) throw new IllegalStateException("Updates only work from team-sync.jar");
+      System.out.println("Downloading " + release.version() + "…");
+      var jar = Updater.download(release, p -> {});
+      // Sin reabrir: quien la lanza decide si vuelve a arrancar el cliente.
+      Updater.restartInto(jar, false);
+      System.out.println("Version " + release.version() + " will replace this one when this command ends.");
+      return;
+    }
     if (action.equals("status")) {
       Profile p = JSON.readValue(CONFIG.toFile(), Profile.class);
       System.out.println("Fingerprint: " + p.id() + "\nFolder: " + p.root);

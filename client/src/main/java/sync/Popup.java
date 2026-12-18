@@ -62,6 +62,11 @@ final class Popup extends JPanel {
   private final JTextField currentFolder = field(new JTextField());
   private final JTextField currentUser = field(new JTextField());
   private final Message notice = new Message();
+  private final JButton updateButton = button("Check for updates");
+  private final JLabel updateNote = label(" ", 12, MUTED);
+  private final Bar updateBar = new Bar();
+  private final JButton loginUpdate = link("Check for updates", () -> {});
+  private Updater.Release found;
   private final JTextField maxSize = field(new JTextField(5));
   private final JTextField checkEvery = field(new JTextField(5));
   private final JTextField partialHours = field(new JTextField(5));
@@ -74,6 +79,7 @@ final class Popup extends JPanel {
   private final JTextArea issueList = new JTextArea();
   private java.util.List<String> problems = java.util.List.of();
   private final JButton gear = link("", this::toggleSettings);
+  private final JButton close = new CloseButton();
   private final JButton sync = button("Sync now");
   private final JLabel result = label(" ", 12, MUTED);
   /** Momento del clic en sincronizar, o 0 si no hay ninguno en curso. */
@@ -82,11 +88,10 @@ final class Popup extends JPanel {
   private final JPanel footer = new JPanel(new BorderLayout());
 
   // Acceso
-  private final JTextField server = field(new JTextField("https://"));
+  private final JTextField server = field(new JTextField());
   private final JTextField name =
       field(new JTextField(System.getenv().getOrDefault("COMPUTERNAME", "")));
-  private final JTextField folder =
-      field(new JTextField(Path.of(System.getProperty("user.home"), "TeamSync").toString()));
+  private final JTextField folder = field(new JTextField());
   private final JTextField user = field(new JTextField());
   private final JPasswordField password = field(new JPasswordField());
   private final JCheckBox invite = check("I have an invitation code");
@@ -108,12 +113,74 @@ final class Popup extends JPanel {
   final Switch toggle = new Switch();
   private final JLabel title = label("Disconnected", 24, TEXT);
   private final JLabel detail = label(" ", 14, MUTED);
+  private final Bar bar = new Bar();
+  private final JLabel flowFiles = label(" ", 12, TEXT);
+  private final JLabel flowSpeed = label(" ", 12, MUTED);
+  private boolean flowShown;
+
+  /** Lo que se está transfiriendo ahora. {@code left} y {@code fraction} describen la descarga. */
+  record Flow(int done, int left, double fraction, double down, double up) {
+    static final Flow NONE = new Flow(0, 0, 1, 0, 0);
+
+    boolean active() {
+      return left > 0 || down >= 1024 || up >= 1024;
+    }
+  }
+
+  static String speed(double bytesPerSecond) {
+    return bytesPerSecond < 1024 * 1024
+        ? String.format(java.util.Locale.ROOT, "%.0f KB/s", bytesPerSecond / 1024)
+        : String.format(java.util.Locale.ROOT, "%.1f MB/s", bytesPerSecond / 1024 / 1024);
+  }
+
+  /** Barra de avance con las esquinas redondas. */
+  private static final class Bar extends JComponent {
+    private double value;
+
+    Bar() {
+      setPreferredSize(new Dimension(240, 8));
+      setMaximumSize(new Dimension(240, 8));
+      setMinimumSize(new Dimension(240, 8));
+    }
+
+    void set(double next) {
+      value = Math.max(0, Math.min(1, next));
+      repaint();
+    }
+
+    @Override
+    protected void paintComponent(Graphics g) {
+      var g2 = (Graphics2D) g.create();
+      g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+      g2.setColor(FOOTER);
+      g2.fillRoundRect(0, 0, getWidth(), getHeight(), getHeight(), getHeight());
+      int w = (int) Math.round(getWidth() * value);
+      if (w > 0) {
+        g2.setColor(BLUE);
+        g2.fillRoundRect(0, 0, Math.max(w, getHeight()), getHeight(), getHeight(), getHeight());
+      }
+      g2.dispose();
+    }
+  }
   private final JTextField fingerprint = new JTextField();
 
   Popup(Host host, Profile current) {
     this.host = host;
     this.profile = current;
-    setLayout(new BorderLayout());
+    // La X flota en la esquina superior derecha, encima de cualquier vista.
+    setLayout(
+        new BorderLayout() {
+          @Override
+          public void addLayoutComponent(Component c, Object constraints) {
+            if (c != close) super.addLayoutComponent(c, constraints);
+          }
+
+          @Override
+          public void layoutContainer(Container parent) {
+            super.layoutContainer(parent);
+            close.setBounds(parent.getWidth() - 36, 8, 28, 28);
+          }
+        });
     setBackground(BACK);
     setBorder(BorderFactory.createLineBorder(FOOTER));
 
@@ -138,9 +205,25 @@ final class Popup extends JPanel {
     gear.setIcon(new Gear());
     gear.setToolTipText("Settings");
     gear.getAccessibleContext().setAccessibleName("Settings");
-    footer.add(gear, BorderLayout.EAST);
+    // En el acceso no hay ajustes, pero sí se puede buscar una versión nueva.
+    loginUpdate.setForeground(BLUE);
+    loginUpdate.setVisible(false);
+    loginUpdate.addActionListener(e -> updateClicked());
+    var east = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+    east.setOpaque(false);
+    east.add(loginUpdate);
+    east.add(gear);
+    footer.add(east, BorderLayout.EAST);
+    var version = label("Version " + Updater.current(), 11, MUTED);
+    version.setHorizontalAlignment(SwingConstants.LEFT);
+    footer.add(version, BorderLayout.WEST);
     add(footer, BorderLayout.SOUTH);
-    // Sin botón de cerrar: Esc, el icono de la bandeja o un clic fuera ocultan la ventana.
+    close.setToolTipText("Close");
+    close.getAccessibleContext().setAccessibleName("Close");
+    close.addActionListener(e -> host.hide());
+    add(close);
+    setComponentZOrder(close, 0);
+    // Se cierra con la X o con Esc.
     registerKeyboardAction(
         e -> host.hide(),
         KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0),
@@ -168,16 +251,19 @@ final class Popup extends JPanel {
   private void showView(String next) {
     view = next;
     cards.show(body, next);
-    footer.setVisible(!next.equals("login") && !next.equals("folder"));
+    footer.setVisible(!next.equals("folder"));
+    // En el acceso aún no hay ajustes: el pie solo enseña la versión.
+    gear.setVisible(!next.equals("login"));
+    loginUpdate.setVisible(next.equals("login") && Updater.supported());
     // Cada vista ocupa solo lo que necesita.
     int height =
         switch (next) {
-          case "login" -> 510;
+          case "login" -> 548;
           case "folder" -> 560;
-          case "settings" -> 470;
+          case "settings" -> 548;
           case "advanced" -> 470;
           case "exclude", "problems" -> 450;
-          default -> problems.isEmpty() ? 370 : 395;
+          default -> (problems.isEmpty() ? 370 : 395) + (flowShown ? 44 : 0);
         };
     baseHeight = height;
     fit();
@@ -466,6 +552,17 @@ final class Popup extends JPanel {
     other.setBackground(FOOTER);
     other.addActionListener(e -> showView("confirm"));
     add(form, other);
+    form.add(Box.createVerticalStrut(8));
+    updateButton.setBackground(FOOTER);
+    updateButton.addActionListener(e -> updateClicked());
+    add(form, updateButton);
+    updateBar.setAlignmentX(CENTER_ALIGNMENT);
+    updateBar.setVisible(false);
+    form.add(Box.createVerticalStrut(4));
+    form.add(updateBar);
+    form.add(updateNote);
+    updateButton.setEnabled(Updater.supported());
+    if (!Updater.supported()) updateNote.setText("Updates need the team-sync.jar file.");
     form.add(notice);
     return form;
   }
@@ -549,7 +646,30 @@ final class Popup extends JPanel {
 
   /** Refleja el estado del agente en el interruptor y los textos. */
   void update(
-      boolean attached, boolean paused, String state, int busy, java.util.List<String> failing) {
+      boolean attached,
+      boolean paused,
+      String state,
+      int busy,
+      java.util.List<String> failing,
+      Flow flow) {
+    boolean showFlow = attached && !paused && state.equals("Connected to group") && flow.active();
+    if (showFlow) {
+      boolean receiving = flow.left() > 0;
+      bar.set(receiving ? flow.fraction() : 1);
+      flowFiles.setText(
+          receiving
+              ? flow.done() + " of " + (flow.done() + flow.left()) + " files · "
+                  + Math.round(flow.fraction() * 100) + "%"
+              : "Sending files to your team");
+      flowSpeed.setText("↓ " + speed(flow.down()) + "     ↑ " + speed(flow.up()));
+    }
+    if (showFlow != flowShown) {
+      flowShown = showFlow;
+      bar.setVisible(showFlow);
+      flowFiles.setVisible(showFlow);
+      flowSpeed.setVisible(showFlow);
+      if (view.equals("main")) showView("main");
+    }
     if (!failing.equals(problems)) {
       problems = failing;
       issues.setText(
@@ -572,8 +692,8 @@ final class Popup extends JPanel {
       head = "Disconnected";
       text = failed ? state : "Your folder is not syncing.";
     } else if (state.equals("Connected to group")) {
-      head = "Connected";
-      text = "Your folder is in sync.";
+      head = showFlow ? "Syncing…" : "Connected";
+      text = showFlow ? "Your folder is being updated." : "Your folder is in sync.";
     } else if (state.startsWith("Waiting")) {
       head = "Connected";
       text = "Waiting for other devices.";
@@ -650,11 +770,12 @@ final class Popup extends JPanel {
     field(fingerprint).setVisible(false);
     fingerprint.setMaximumSize(new Dimension(280, 30));
     view.add(Box.createVerticalStrut(12));
-    for (JComponent c : new JComponent[] {toggle, title, detail, fingerprint}) {
+    for (JComponent c : new JComponent[] {toggle, title, detail, bar, flowFiles, flowSpeed, fingerprint}) {
       c.setAlignmentX(CENTER_ALIGNMENT);
       view.add(c);
-      view.add(Box.createVerticalStrut(c == toggle ? 16 : 6));
+      view.add(Box.createVerticalStrut(c == toggle ? 16 : c == bar ? 6 : 4));
     }
+    for (JComponent c : new JComponent[] {bar, flowFiles, flowSpeed}) c.setVisible(false);
     sync.setAlignmentX(CENTER_ALIGNMENT);
     sync.addActionListener(e -> syncClicked());
     // El botón va debajo del texto de estado.
@@ -678,7 +799,8 @@ final class Popup extends JPanel {
   private void chooseFolder() {
     Path start = Path.of(System.getProperty("user.home"));
     try {
-      var typed = Path.of(folder.getText().trim()).toAbsolutePath();
+      var text = folder.getText().trim();
+      var typed = text.isEmpty() ? start : Path.of(text).toAbsolutePath();
       while (typed != null && !Files.isDirectory(typed)) typed = typed.getParent();
       if (typed != null) start = typed;
     } catch (InvalidPathException e) {
@@ -690,7 +812,8 @@ final class Popup extends JPanel {
     }
     Path from = start;
     var window = SwingUtilities.getWindowAncestor(this);
-    // La ventana está siempre encima y taparía el diálogo.
+    // Si la ventana estuviera siempre encima, taparía el diálogo.
+    boolean onTop = window != null && window.isAlwaysOnTop();
     if (window != null) window.setAlwaysOnTop(false);
     enter.setEnabled(false);
     new SwingWorker<java.util.Optional<Path>, Void>() {
@@ -701,7 +824,7 @@ final class Popup extends JPanel {
       protected void done() {
         enter.setEnabled(true);
         if (window != null) {
-          window.setAlwaysOnTop(true);
+          window.setAlwaysOnTop(onTop);
           window.setVisible(true);
           window.toFront();
         }
@@ -870,7 +993,11 @@ final class Popup extends JPanel {
     String url = server.getText().trim(), device = name.getText().trim();
     String dir = folder.getText().trim(), login = user.getText().trim();
     String secret = new String(password.getPassword());
-    if (device.isEmpty() || (!code && login.isEmpty()) || secret.isEmpty()) {
+    if (url.isEmpty()
+        || device.isEmpty()
+        || dir.isEmpty()
+        || (!code && login.isEmpty())
+        || secret.isEmpty()) {
       fail(code ? "Fill in the fields and the code." : "Fill in the fields, username and password.");
       return;
     }
@@ -936,6 +1063,100 @@ final class Popup extends JPanel {
     p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
     p.setOpaque(false);
     return p;
+  }
+
+  private void updateNote(String text, boolean problem) {
+    updateNote.setForeground(problem ? ERROR : MUTED);
+    updateNote.setText("<html><div style='text-align:center;width:250px'>" + text + "</div></html>");
+  }
+
+  /** El mismo estado en Ajustes (botón y barra) y en el pie del acceso (enlace corto). */
+  private void updateState(String button, String note, boolean problem, boolean enabled, int percent) {
+    updateButton.setText(button);
+    updateButton.setEnabled(enabled);
+    updateNote(note, problem);
+    updateBar.setVisible(percent >= 0);
+    if (percent >= 0) updateBar.set(percent / 100.0);
+    loginUpdate.setText(
+        problem
+            ? (note.startsWith("Could not check") ? "Could not check · retry" : "Update failed · retry")
+            : button);
+    loginUpdate.setEnabled(enabled);
+    loginUpdate.setToolTipText(problem ? note : null);
+  }
+
+  /** Busca una versión nueva y, si la hay, la descarga, la comprueba y reinicia el programa. */
+  private void updateClicked() {
+    if (found == null) {
+      updateState("Checking…", "Checking…", false, false, -1);
+      new SwingWorker<Updater.Release, Void>() {
+        protected Updater.Release doInBackground() throws Exception {
+          return Updater.latest();
+        }
+
+        protected void done() {
+          try {
+            var release = get();
+            if (release == null || !Updater.newer(release.version(), Updater.current())) {
+              updateState(
+                  "Check for updates",
+                  "You have the latest version (" + Updater.current() + ").",
+                  false,
+                  true,
+                  -1);
+              loginUpdate.setText("Latest version");
+              return;
+            }
+            found = release;
+            updateState(
+                "Update to " + release.version(),
+                "Version " + release.version() + " is available.",
+                false,
+                true,
+                -1);
+          } catch (Exception e) {
+            var cause = e.getCause() == null ? e : e.getCause();
+            updateState(
+                "Check for updates",
+                "Could not check for updates: " + cause.getMessage(),
+                true,
+                true,
+                -1);
+          }
+        }
+      }.execute();
+      return;
+    }
+    var release = found;
+    updateState("Downloading… 0%", "Downloading version " + release.version() + "…", false, false, 0);
+    new SwingWorker<java.nio.file.Path, Integer>() {
+      protected java.nio.file.Path doInBackground() throws Exception {
+        return Updater.download(release, p -> publish((int) Math.round(p * 100)));
+      }
+
+      protected void process(java.util.List<Integer> chunks) {
+        int percent = chunks.get(chunks.size() - 1);
+        updateState(
+            "Downloading… " + percent + "%",
+            "Downloading version " + release.version() + "…",
+            false,
+            false,
+            percent);
+      }
+
+      protected void done() {
+        try {
+          var jar = get();
+          updateState("Restarting…", "Team Sync will reopen in a few seconds.", false, false, 100);
+          Updater.restartInto(jar, true);
+          host.quit();
+        } catch (Exception e) {
+          var cause = e.getCause() == null ? e : e.getCause();
+          found = null;
+          updateState("Check for updates", "Could not update: " + cause.getMessage(), true, true, -1);
+        }
+      }
+    }.execute();
   }
 
   private static void add(JPanel form, JComponent c) {
@@ -1131,6 +1352,50 @@ final class Popup extends JPanel {
   }
 
   /** Ruedita de configuración. */
+  /** La X de cerrar: gris, y blanca al pasar el ratón. */
+  private static final class CloseButton extends JButton {
+    private boolean over;
+
+    CloseButton() {
+      setOpaque(false);
+      setContentAreaFilled(false);
+      setBorderPainted(false);
+      setFocusPainted(false);
+      setFocusable(false);
+      setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+      addMouseListener(
+          new MouseAdapter() {
+            @Override
+            public void mouseEntered(MouseEvent e) {
+              over = true;
+              repaint();
+            }
+
+            @Override
+            public void mouseExited(MouseEvent e) {
+              over = false;
+              repaint();
+            }
+          });
+    }
+
+    @Override
+    protected void paintComponent(Graphics graphics) {
+      var g = (Graphics2D) graphics.create();
+      g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+      if (over) {
+        g.setColor(FOOTER);
+        g.fillOval(0, 0, getWidth(), getHeight());
+      }
+      g.setColor(over ? TEXT : MUTED);
+      g.setStroke(new BasicStroke(1.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+      int c = getWidth() / 2, d = 5;
+      g.drawLine(c - d, c - d, c + d, c + d);
+      g.drawLine(c - d, c + d, c + d, c - d);
+      g.dispose();
+    }
+  }
+
   private static final class Gear implements Icon {
     public int getIconWidth() {
       return 18;
