@@ -48,7 +48,9 @@ def log(*a):
 
 
 def folder(i):
-    return work / f"c{i:02d}"
+    # En Windows, el prefijo permite rutas de más de 260 caracteres.
+    plain = work / f"c{i:02d}"
+    return Path("\\\\?\\" + str(plain)) if sys.platform == "win32" else plain
 
 
 # --- Procesos ------------------------------------------------------------------------------------
@@ -73,7 +75,7 @@ def env_of(i):
 
 
 def join(i):
-    stdin = "\n".join([url, f"equipo{i:02d}", str(folder(i)), "", f"u{i:02d}", "clave-de-prueba-123"]) + "\n"
+    stdin = "\n".join([url, f"equipo{i:02d}", str(work / f"c{i:02d}"), "", f"u{i:02d}", "clave-de-prueba-123"]) + "\n"
     r = sp.run(JAVA + [str(client_jar), "join"], input=stdin, text=True, env=env_of(i),
                capture_output=True, timeout=120)
     if r.returncode:
@@ -665,9 +667,25 @@ def phase_recovery():
     check("después de todo, crear y borrar sigue funcionando")
 
 
+def phase_long_names():
+    longest = "n" * 250 + ".json"
+    put(who(1), longest, "nombre de 255 caracteres")
+    put(who(2), "largo/" + "á" * 200 + ".md", "acentos, 203 caracteres")
+    deep = "/".join(f"{k}" + "d" * 118 for k in range(5))
+    put(who(3), deep + "/" + "f" * 100 + ".txt", "ruta de unos 700 caracteres")
+    mkdir(who(4), deep + "/vacia")
+    check("nombres de 255 caracteres y rutas de 700", 240)
+    mv(who(5), deep.split("/")[0], "movida-" + "m" * 100)
+    check("mover una ruta muy larga", 240)
+    rm(who(1), longest)
+    rm(who(6), "largo")
+    rm(who(2), "movida-" + "m" * 100)
+    check("borrar nombres y rutas largas", 240)
+
+
 PHASES = [phase_types, phase_updates, phase_deletes, phase_renames, phase_empty_folders,
           phase_full_folders, phase_bulk, phase_parallel_own, phase_conflicts, phase_chaos,
-          phase_offline, phase_new_device, phase_server_restart, phase_recovery]
+          phase_offline, phase_new_device, phase_server_restart, phase_recovery, phase_long_names]
 
 
 def main():

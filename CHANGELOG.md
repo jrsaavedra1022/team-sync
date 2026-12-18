@@ -1,5 +1,9 @@
 # Cambios
 
+## Sin publicar
+
+- Los nombres de archivo y carpeta pueden tener hasta 255 caracteres (antes 240), el máximo que admiten los sistemas de archivos, y la ruta completa hasta 1024.
+
 ## 0.5.1
 
 - Se actualizan ambos módulos a Spring Boot 4.2.1 y Jackson 3.1.9 con Java 21. El servidor incluye Spring Framework 7.1.1, Tomcat 11.0.30 y Log4j API 2.26.1.

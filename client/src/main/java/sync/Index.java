@@ -257,7 +257,7 @@ final class Index {
         && !n.startsWith(".sync-tmp-")
         && !n.matches("(con|prn|aux|nul|com[1-9]|lpt[1-9])(\\..*)?")
         && !n.isBlank()
-        && n.length() <= 240
+        && n.length() <= 255
         && n.chars().noneMatch(c -> c < 32 || "<>:\"/\\\\|?*".indexOf(c) >= 0);
   }
 
