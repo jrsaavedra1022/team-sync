@@ -4,7 +4,7 @@ El proyecto se implementa en Java 21 con Spring Boot. Syncthing es una referenci
 
 | Área revisada en Syncthing | Decisión en Team Sync | Consecuencia |
 | --- | --- | --- |
-| [Planificación de bloques](https://github.com/syncthing/syncthing/blob/main/lib/model/folder_sendrecv.go) | El receptor solicita hasta cuatro bloques por objeto y admite dos objetos activos. | La memoria por descarga está acotada. Un archivo modificado con otra huella se solicita completo. |
+| [Planificación de bloques](https://github.com/syncthing/syncthing/blob/main/lib/model/folder_sendrecv.go) | La ventana se ajusta según la conexión, con hasta 24 bloques por objeto, 32 en conjunto y 16 objetos activos. | La memoria por descarga está acotada. Un archivo modificado con otra huella se solicita completo. |
 | [Progreso parcial](https://github.com/syncthing/syncthing/blob/main/lib/model/sharedpullerstate.go) | Se verifica un prefijo contiguo con un registro local de huellas. | No se necesita un mapa de huecos ni una cola en el servidor. |
 | [Vectores de versión](https://github.com/syncthing/syncthing/blob/main/lib/protocol/vector.go) | Por ruta, cada autor incrementa su contador y se conservan las ramas concurrentes. | El reloj de pared solo ayuda a seleccionar la vista principal entre ediciones concurrentes. Ningún equipo tiene prioridad fija. |
 | [API e interfaz](https://github.com/syncthing/syncthing/blob/main/lib/api/api.go) | El panel está incluido en el cliente y solo escucha en loopback. La administración del grupo está en el servidor. | El equipo no necesita aceptar conexiones de otros equipos. |

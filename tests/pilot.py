@@ -349,6 +349,7 @@ with tempfile.TemporaryDirectory() as folder:
             ),
         )
         assert not path("B").with_name("oversized.dat").exists()
+        assert not json.loads((root / "C/status.json").read_text())["progress"]["inSync"]
         stop("B")
         stop("C")
         path("B").write_text("ramaB")

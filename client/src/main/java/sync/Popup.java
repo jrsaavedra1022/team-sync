@@ -129,15 +129,17 @@ final class Popup extends JPanel {
       double up,
       int upDone,
       int upTotal,
-      double upFraction) {
-    static final Flow NONE = new Flow(0, 0, 1, 0, 0, 0, 0, 1);
+      double upFraction,
+      long downEta,
+      long upEta) {
+    static final Flow NONE = new Flow(0, 0, 1, 0, 0, 0, 0, 1, -1, -1);
 
     boolean receiving() {
-      return left > 0 || down >= 1024;
+      return left > 0 || (done > 0 && down >= 1024);
     }
 
     boolean sending() {
-      return up >= 1024;
+      return upTotal > upDone || (upTotal > 0 && up >= 1024);
     }
 
     boolean active() {
@@ -145,10 +147,22 @@ final class Popup extends JPanel {
     }
   }
 
+  static String transferLabel(int done, int total, double fraction, double rate, long eta) {
+    if (total == 0) return speed(rate);
+    String label = done + "/" + total + " · " + percent(fraction, done < total) + "% · " + speed(rate);
+    if (eta <= 0 || done >= total) return label;
+    String time = eta < 60 ? eta + "s" : eta < 3600 ? (eta + 59) / 60 + "m" : (eta + 3599) / 3600 + "h";
+    return label + " · ~" + time + " left";
+  }
+
+  static long percent(double fraction, boolean pending) {
+    return Math.min(pending ? 99 : 100, Math.round(fraction * 100));
+  }
+
   static String speed(double bytesPerSecond) {
     return bytesPerSecond < 1024 * 1024
-        ? String.format(java.util.Locale.ROOT, "%.0f KB/s", bytesPerSecond / 1024)
-        : String.format(java.util.Locale.ROOT, "%.1f MB/s", bytesPerSecond / 1024 / 1024);
+        ? String.format(java.util.Locale.ROOT, "%.0f KiB/s", bytesPerSecond / 1024)
+        : String.format(java.util.Locale.ROOT, "%.1f MiB/s", bytesPerSecond / 1024 / 1024);
   }
 
   /** Barra de avance con las esquinas redondas. */
@@ -704,18 +718,11 @@ final class Popup extends JPanel {
     boolean showFlow = showDown || showUp;
     if (showDown) {
       int total = flow.done() + flow.left();
-      downText.setText(
-          "↓ " + (total > 0 ? flow.done() + " of " + total + " files · " + Math.round(flow.fraction() * 100) + "% · " : "")
-              + speed(flow.down()));
+      downText.setText("↓ " + transferLabel(flow.done(), total, flow.fraction(), flow.down(), flow.downEta()));
       downBar.set(total > 0 ? flow.fraction() : 0);
     }
     if (showUp) {
-      upText.setText(
-          "↑ "
-              + (flow.upTotal() > 0
-                  ? flow.upDone() + " of " + flow.upTotal() + " files · " + Math.round(flow.upFraction() * 100) + "% · "
-                  : "")
-              + speed(flow.up()));
+      upText.setText("↑ " + transferLabel(flow.upDone(), flow.upTotal(), flow.upFraction(), flow.up(), flow.upEta()));
       upBar.set(flow.upTotal() > 0 ? flow.upFraction() : 0);
     }
     int rows = (showDown ? 1 : 0) + (showUp ? 1 : 0);

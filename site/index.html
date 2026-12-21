@@ -45,9 +45,9 @@
   <header>
     <div>
       <h1>TEAM SYNC</h1>
-      <p>Sincroniza una carpeta entre varios equipos. Los archivos y carpetas que creas, editas, mueves o borras en uno se refleja en los demás.</p>
-      <a class="button" href="team-sync.zip" download>Descargar cliente (.zip)</a>
-      <p class="small">Versión @VERSION@ · 14 MB · requiere Java 21</p>
+      <p>Sincroniza una carpeta entre varios equipos. Los cambios que haces en un equipo se reflejan en los demás.</p>
+      <a class="button" href="team-sync.zip?v=@ZIP_ID@" download="team-sync.zip">Descargar cliente (.zip)</a>
+      <p class="small">Versión @VERSION@ · @SIZE@ MiB · requiere Java 21</p>
     </div>
     <img src="ventana.png" alt="Ventana de Team Sync conectada, con su interruptor y el botón Sync now">
   </header>
@@ -58,9 +58,9 @@
   <h2>¿Qué hace?</h2>
   <div class="grid">
     <div class="card"><b>Cambios casi al instante</b><p>Detecta lo que cambia en la carpeta y lo envía a los equipos conectados.</p></div>
-    <div class="card"><b>Icono en la bandeja</b><p>Conecta, desconecta y sincroniza desde una ventana pequeña, sin navegador. La aplicación está en inglés.</p></div>
+    <div class="card"><b>Icono en la bandeja</b><p>Consulta el avance, la velocidad y el tiempo estimado de subida y bajada. La aplicación está en inglés.</p></div>
     <div class="card"><b>Cifrado entre equipos</b><p>El contenido viaja cifrado y el servidor no puede leerlo.</p></div>
-    <div class="card"><b>Archivos grandes</b><p>Hasta 500 MB por archivo por defecto, configurable. Si se corta la conexión, continúa donde iba.</p></div>
+    <div class="card"><b>Archivos grandes</b><p>El límite inicial es de 500 MiB por archivo y se puede cambiar. Si se corta la conexión, se verifica lo recibido y se reanuda la descarga.</p></div>
     <div class="card"><b>Conflictos</b><p>Si dos personas editan lo mismo, conserva las dos versiones como archivos en la carpeta.</p></div>
     <div class="card"><b>Ajustes a tu medida</b><p>Tamaño máximo, carpetas o archivos a excluir y cuánto se guardan los borrados.</p></div>
   </div>
@@ -73,6 +73,10 @@
       <pre><code>java -jar team-sync.jar</code></pre></li>
     <li>Entra con tus datos y elige una carpeta. Empieza con una vacía.</li>
   </ol>
+
+  <h2>Cómo actualizar</h2>
+  <p>En los ajustes del cliente, elige <strong>Check for updates</strong>. Si tu versión no tiene esa opción, cierra el cliente y reemplaza solo <strong>team-sync.jar</strong> con el del ZIP. Conserva tu perfil y tu carpeta sincronizada.</p>
+  <p><a href="https://github.com/jrsaavedra1022/team-sync/releases/latest">Última versión estable y sumas de verificación</a></p>
 
   <h2>Antes de usarlo</h2>
   <ul>

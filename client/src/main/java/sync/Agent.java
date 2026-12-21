@@ -24,15 +24,13 @@ final class Agent {
     }
   }
 
-  /** Bloques pedidos por adelantado en cada descarga, y tope entre todas ellas. */
-  static final int WINDOW = 8;
-
   static final int MAX_OUTSTANDING = 32;
   static final int MAX_ACTIVE = 16;
 
   static final class Transfer {
     final Index.Entry entry;
     final ContentStore.Download download;
+    final TransferMeter.Window window = new TransferMeter.Window();
     long requested;
     long lastProgress = System.nanoTime();
 
@@ -81,8 +79,58 @@ final class Agent {
   volatile int upDone, upTotal;
 
   volatile double upFraction;
-  private double downPeak, upPeak;
-  private int announcedFiles, servedFiles;
+  final TransferMeter down = new TransferMeter();
+  final TransferMeter up = new TransferMeter();
+  private double downPeak;
+  private final UploadProgress uploads = new UploadProgress();
+
+  /** Only requested files count. One entry per unfinished transfer, never per block. */
+  static final class UploadProgress {
+    private record Part(long end, long size) {}
+
+    long remaining() {
+      long bytes = 0;
+      for (Part part : partial.values()) bytes += part.size - part.end;
+      return bytes;
+    }
+
+    private final Map<Request, Part> partial = new HashMap<>();
+    private int finished;
+    private double peak;
+    private long last;
+
+    void sent(Request request, long end, long size, long now) {
+      if (partial.isEmpty() && finished > 0 && (now - last > 3000 || peak >= 1)) clear();
+      last = now;
+      if (end >= size) {
+        partial.remove(request);
+        finished++;
+      } else {
+        partial.merge(request, new Part(end, size), (a, b) -> a.end >= b.end ? a : b);
+      }
+    }
+
+    void expire(long now) {
+      if (now - last > 3000 && total() > 0) clear();
+    }
+
+    void clear() {
+      partial.clear();
+      finished = 0;
+      peak = 0;
+    }
+
+    int total() {
+      return finished + partial.size();
+    }
+
+    double fraction() {
+      if (partial.isEmpty()) return peak = total() == 0 ? 0 : 1;
+      double sum = finished;
+      for (Part part : partial.values()) sum += (double) part.end / part.size;
+      return peak = Math.max(peak, sum / total());
+    }
+  }
   /** Comprobación de que todos los equipos conectados tienen lo mismo. */
   volatile boolean inSync;
 
@@ -95,7 +143,6 @@ final class Agent {
   private long verifyAt;
   private final Map<String, Long> verified = new HashMap<>();
   private final Map<String, String> owed = new HashMap<>();
-  private long lastServed;
   /** Bytes recibidos y enviados desde que arrancó; la ventana calcula la velocidad. */
   volatile long rxBytes, txBytes;
   /** Cuándo terminó la última tanda, o 0. */
@@ -187,8 +234,17 @@ final class Agent {
             "txBytes", txBytes,
             "upDone", upDone,
             "upTotal", upTotal,
+            "upFraction", upFraction,
             "inSync", inSync,
             "syncNote", syncNote));
+    int window = active.values().stream().mapToInt(t -> t.window.blocks(active.size())).max().orElse(0);
+    m.put("transferMetrics", Map.of(
+        "downloadBytesPerSecond", down.rate,
+        "uploadBytesPerSecond", up.rate,
+        "downloadEtaSeconds", down.eta,
+        "uploadEtaSeconds", up.eta,
+        "windowBlocks", window,
+        "inFlightBlocks", outstanding()));
     m.put("onlinePeers", peers.size());
     // Contar recorre todo el índice: solo cuando cambió.
     if (counted != index.revision) {
@@ -213,8 +269,8 @@ final class Agent {
     m.put("problems", problems);
     m.put("pendingRequests", pending.size());
     m.put("maxFileMiB", FILE_LIMIT / ContentStore.MIB);
-    m.put("skippedLocal", index.warnings);
-    m.put("skippedRemote", oversized.keySet());
+    m.put("skippedLocal", List.copyOf(index.warnings));
+    m.put("skippedRemote", List.copyOf(oversized.keySet()));
     m.put(
         "transfers",
         active.entrySet().stream()
@@ -231,13 +287,7 @@ final class Agent {
     m.put("blocksReceived", blocksReceived);
     m.put("resumedBytes", resumedBytes);
     m.put("conflicts", conflicts);
-    // El archivo de estado solo se reescribe cuando hay algo nuevo.
-    var content = new LinkedHashMap<>(m);
-    content.remove("time");
-    if (!content.equals(written)) {
-      written = content;
-      save(HOME.resolve("status.json"), JSON.writerWithDefaultPrettyPrinter().writeValueAsBytes(m));
-    }
+    statusFile.publish(m);
     if (socket != null && !socket.isOutputClosed() && System.currentTimeMillis() >= nextStats) {
       nextStats = System.currentTimeMillis() + 10000;
       var stats =
@@ -265,7 +315,33 @@ final class Agent {
   private long nextCleanup;
   private long counted = -1, files;
   private List<String> conflicts = List.of();
-  private Map<String, Object> written;
+  private final StatusFile statusFile = new StatusFile(HOME.resolve("status.json"));
+
+  /** A Windows reader can lock the status file. Never interrupt a transfer over telemetry. */
+  static final class StatusFile {
+    private final Path path;
+    private Map<String, Object> written;
+    private boolean warned;
+
+    StatusFile(Path path) {
+      this.path = path;
+    }
+
+    void publish(Map<String, Object> status) {
+      var content = new LinkedHashMap<>(status);
+      content.remove("time");
+      if (!warned && content.equals(written)) return;
+      byte[] bytes = JSON.writerWithDefaultPrettyPrinter().writeValueAsBytes(status);
+      try {
+        saveFast(path, bytes);
+        written = content;
+        warned = false;
+      } catch (IOException e) {
+        if (!warned) System.err.println("Cannot update status.json. Will retry on the next report.");
+        warned = true;
+      }
+    }
+  }
   /** Lo que no se está sincronizando y por qué, para mostrarlo en la ventana. */
   volatile List<String> problems = List.of();
 
@@ -417,13 +493,15 @@ final class Agent {
               send(peer, new Header("fetch", null, ""), new byte[0]);
             }
           }
-          if (now >= nextReport) {
-            report(peers.isEmpty() ? "Waiting for other devices" : "Connected to group");
-            nextReport = now + 3000;
-          }
           flush();
           progress(now);
           verifySync(now);
+          // Short transfers can finish between two idle status reports.
+          boolean transferring = !active.isEmpty() || upDone < upTotal;
+          if (now >= nextReport || (transferring && nextReport - now > 1000)) {
+            report(peers.isEmpty() ? "Waiting for other devices" : "Connected to group");
+            nextReport = now + (transferring ? 750 : 3000);
+          }
           byte[] packet = inbox.poll(outbox.isEmpty() && !changed ? 180 : 5, TimeUnit.MILLISECONDS);
           for (int i = 0; packet != null && i < 64; i++) {
             space.release(packet.length);
@@ -463,6 +541,11 @@ final class Agent {
         }
         peers.clear();
         outbox.clear();
+        uploads.clear();
+        down.reset();
+        up.reset();
+        upDone = upTotal = 0;
+        upFraction = 0;
         pending.clear();
         active.clear();
         take();
@@ -596,11 +679,22 @@ final class Agent {
     return pending.isEmpty() && active.isEmpty() && outbox.isEmpty() && now - lastNews > 2500;
   }
 
+  private boolean hasIssues() {
+    return !index.warnings.isEmpty() || !index.blocked.isEmpty()
+        || !index.problems.isEmpty() || !oversized.isEmpty();
+  }
+
   /**
    * "Al día" solo se afirma cuando cada equipo conectado confirma que tiene la misma lista y
    * nada pendiente. Mientras tanto la ventana dice que está comprobando.
    */
   private void verifySync(long now) throws Exception {
+    if (hasIssues()) {
+      verifySent = false;
+      inSync = false;
+      syncNote = "Some items could not be synced.";
+      return;
+    }
     if (peers.isEmpty() || !settled(now)) {
       verifySent = false;
       inSync = false;
@@ -678,9 +772,7 @@ final class Agent {
             .toList();
     if (ordered.isEmpty()) return;
     var queue = outbox.computeIfAbsent(peer, k -> new LinkedHashSet<>());
-    // Cada archivo nuevo que se anuncia a un equipo es algo que ese equipo va a pedir.
-    for (var e : ordered)
-      if (queue.add(e.path()) && !deleted.test(e) && !folder.test(e)) announcedFiles++;
+    for (var e : ordered) queue.add(e.path());
   }
 
   void send(String peer, Header head, byte[] data) throws Exception {
@@ -735,7 +827,7 @@ final class Agent {
     if (h != null && "verify".equals(h.kind)) {
       if (index.summary().equals(h.digest)) {
         // Misma lista. Solo se confirma cuando este equipo tampoco tiene nada pendiente.
-        if (settled(System.currentTimeMillis())) send(peer, new Header("verified", null, h.digest), new byte[0]);
+        if (!hasIssues() && settled(System.currentTimeMillis())) send(peer, new Header("verified", null, h.digest), new byte[0]);
         else owed.put(peer, h.digest);
       } else if (System.currentTimeMillis() >= nextExchange
           && !index.summary().equals(h.digest)
@@ -789,16 +881,17 @@ final class Agent {
             block = null;
           }
           if (block != null) {
-            txBytes += block.data().length;
-            lastServed = System.currentTimeMillis();
-            if (block.offset() + block.data().length >= block.size()) servedFiles++;
-          }
-          if (block != null)
             send(
                 peer,
                 new Header("data", local, h.digest, block.offset(), block.size(), block.checksum()),
                 block.data());
-          else send(peer, new Header("gone", entry, h.digest), new byte[0]);
+            txBytes += block.data().length;
+            uploads.sent(
+                new Request(peer, entry.path(), h.digest),
+                block.offset() + block.data().length,
+                block.size(),
+                System.currentTimeMillis());
+          } else send(peer, new Header("gone", entry, h.digest), new byte[0]);
         } else send(peer, new Header("gone", entry, h.digest), new byte[0]);
       }
       case "gone" -> {
@@ -830,6 +923,7 @@ final class Agent {
     var block = new ContentStore.Block(h.size, h.offset, data, h.checksum);
     boolean done = t.download.accept(block);
     t.lastProgress = System.nanoTime();
+    t.window.received(t.lastProgress);
     blocksReceived++;
     lastNews = System.currentTimeMillis();
     if (done) {
@@ -838,19 +932,19 @@ final class Agent {
       completed++;
       System.out.println("Received: " + r.path + " (" + h.size + " bytes)");
       accept(peer, t.entry);
-    } else requestWindow(r, t);
+    }
     pump();
   }
 
   // The ordered WebSocket keeps the receive buffer bounded to one block per frame.
-  void requestWindow(Request r, Transfer t) throws Exception {
+  private void requestWindow(Request r, Transfer t, int blocks) throws Exception {
     long end =
         t.download.total() < 0
             ? t.download.offset() + 1
             : Math.min(
-                t.download.total(), t.download.offset() + (long) WINDOW * ContentStore.BLOCK);
-    // Cada descarga pide siempre su primer bloque; el resto, mientras no haya demasiado en camino.
-    while (t.requested < end && (t.requested <= t.download.offset() || outstanding() < MAX_OUTSTANDING)) {
+                t.download.total(), t.download.offset() + (long) blocks * ContentStore.BLOCK);
+    while (t.requested < end && outstanding() < MAX_OUTSTANDING) {
+      t.window.requested(System.nanoTime());
       send(r.peer, new Header("get", t.entry, r.digest, t.requested, 0, null), new byte[0]);
       t.requested += ContentStore.BLOCK;
     }
@@ -883,16 +977,21 @@ final class Agent {
       downPeak = 0;
       finishedAt = now;
     }
-    int sent = servedFiles, planned = Math.max(announcedFiles, servedFiles);
-    upDone = sent;
-    upTotal = planned;
-    upPeak = Math.max(upPeak, planned == 0 ? 0 : Math.min(1, (double) sent / planned));
-    upFraction = planned == 0 ? 1 : upPeak;
-    if (planned > 0 && now - lastServed > 3000 && now - lastNews > 3000) {
-      announcedFiles = servedFiles = 0;
-      upDone = upTotal = 0;
-      upPeak = 0;
+    uploads.expire(now);
+    upDone = uploads.finished;
+    upTotal = uploads.total();
+    upFraction = uploads.fraction();
+    long remaining = 0;
+    for (var t : active.values()) {
+      if (t.download.total() < 0) {
+        remaining = -1;
+        break;
+      }
+      remaining += t.download.total() - t.download.offset();
     }
+    long tick = System.nanoTime();
+    down.sample(tick, rxBytes, leftFiles == active.size() ? remaining : -1);
+    up.sample(tick, txBytes, uploads.remaining());
   }
 
   void pump() throws Exception {
@@ -901,7 +1000,7 @@ final class Agent {
           pending.keySet().stream()
               .filter(r -> active.keySet().stream().noneMatch(x -> x.digest.equals(r.digest)))
               .findFirst();
-      if (next.isEmpty()) return;
+      if (next.isEmpty()) break;
       var r = next.get();
       var e = pending.get(r);
       if (e == null) continue;
@@ -923,7 +1022,13 @@ final class Agent {
       }
       var t = new Transfer(e, part);
       active.put(r, t);
-      requestWindow(r, t);
+    }
+    // Give each idle transfer a slot before filling the larger windows.
+    for (var item : active.entrySet())
+      requestWindow(item.getKey(), item.getValue(), 1);
+    for (var item : active.entrySet()) {
+      var t = item.getValue();
+      requestWindow(item.getKey(), t, t.window.blocks(active.size()));
     }
   }
 

@@ -18,6 +18,11 @@ def package():
     version = re.search(r"version = '([0-9]+\.[0-9]+\.[0-9]+)'", (root / 'build.gradle').read_text())
     if not version:
         raise ValueError('Missing release version')
+    for module, name in [('client', 'team-sync.jar'), ('server', 'sync-server.jar')]:
+        with ZipFile(root / module / 'build/libs' / name) as jar:
+            manifest = jar.read('META-INF/MANIFEST.MF').decode().splitlines()
+            if f'Implementation-Version: {version[1]}' not in manifest:
+                raise ValueError(f'{name} does not match {version[1]}. Rebuild before publishing.')
     for folder in (release, pages):
         if folder.exists():
             shutil.rmtree(folder)
@@ -35,7 +40,12 @@ def package():
     for name in ('ventana.png', '.nojekyll'):
         shutil.copyfile(root / 'site' / name, pages / name)
     html = (root / 'site/index.html').read_text(encoding='utf-8')
-    for key, value in [('@VERSION@', version[1]), ('@SHA256@', digest(archive))]:
+    checksum = digest(archive)
+    size = f'{archive.stat().st_size / 1024**2:.1f}'.replace('.', ',')
+    for key, value in [
+        ('@VERSION@', version[1]), ('@SHA256@', checksum),
+        ('@ZIP_ID@', checksum[:16]), ('@SIZE@', size),
+    ]:
         if html.count(key) != 1:
             raise ValueError(f'Invalid placeholder {key}')
         html = html.replace(key, value)

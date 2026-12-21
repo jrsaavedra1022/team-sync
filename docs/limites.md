@@ -44,6 +44,18 @@ Ejecuta `java -jar team-sync.jar status` desde otra terminal con el mismo perfil
 | resumedBytes | Suma de los desplazamientos que se retomaron desde disco en este proceso. No equivale al porcentaje global. |
 | pendingRequests | Objetos pendientes, incluidas descargas activas. |
 
+### Velocidad y tiempo restante
+
+El cliente calcula la velocidad de datos útiles por sentido sin hacer pruebas de red adicionales. En `status.json`, `transferMetrics` incluye los siguientes valores.
+
+| Campo | Interpretación |
+| --- | --- |
+| `downloadBytesPerSecond`, `uploadBytesPerSecond` | Bytes por segundo suavizados, medidos con reloj monotónico. Tras tres segundos sin tráfico la velocidad vuelve a cero. |
+| `downloadEtaSeconds`, `uploadEtaSeconds` | Segundos estimados para los bytes conocidos. El valor −1 indica que falta información y 0 que no quedan bytes conocidos. |
+| `windowBlocks`, `inFlightBlocks` | Mayor ventana objetivo entre las descargas activas y número total de bloques solicitados pendientes de respuesta. |
+
+La bandeja muestra una estimación solo cuando hay datos suficientes. La subida contempla los archivos que otros equipos ya solicitaron. Pueden llegar nuevas solicitudes. La estimación excluye la verificación final y la confirmación entre equipos. Comprueba `progress.inSync` para verificar la convergencia.
+
 Ante un corte de red deja el cliente encendido. Si cerraste la aplicación, vuelve a iniciarla con el mismo SYNC_CLIENT_HOME y la misma carpeta. No borres partial, objects ni el índice. Cuando haya un par conectado que conserve la misma versión, el cliente verifica los bloques guardados y pide el primero que falte. Si cambia el contenido, se descarga la versión nueva desde cero. El servidor no puede entregar una copia cuando nadie la conserva en línea.
 
 Si se agota el disco, libera espacio fuera de los perfiles y revisa el estado antes de volver a iniciar. El cliente guarda instantáneas locales y puede necesitar varias veces el tamaño del archivo. No uses la misma raíz en dos sincronizadores.

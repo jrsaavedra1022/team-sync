@@ -11,6 +11,8 @@ Pensado para grupos pequeños de confianza. El administrador controla las altas.
 
 ## Descargas
 
+La versión **0.6.0** ajusta las transferencias a la conexión y muestra velocidad, progreso y tiempo estimado en ambos sentidos. Consulta las [novedades](CHANGELOG.md#060) y la [guía para actualizar el cliente](docs/cliente.md#actualizar-el-cliente).
+
 [Cliente ZIP para Java 21](https://jrsaavedra1022.github.io/team-sync/) · [GitHub Releases](https://github.com/jrsaavedra1022/team-sync/releases/latest) · [Instalación, SHA-256 y publicación](docs/publicacion.md)
 
 Para descargar el servidor en un directorio vacío y verificar su integridad en Linux o macOS:
@@ -25,14 +27,14 @@ wget -O sync-server.jar "$base/sync-server.jar" &&
 La imagen del servidor está disponible en GHCR. Consulta la [configuración para Docker y Kubernetes](docs/despliegue.md).
 
 ```bash
-docker pull ghcr.io/jrsaavedra1022/team-sync-server:0.5.1
+docker pull ghcr.io/jrsaavedra1022/team-sync-server:0.6.0
 ```
 
 ## Empezar
 
 | Si quieres… | Sigue estos pasos |
 | --- | --- |
-| Unirte a un grupo existente | [Compila solo el cliente y registra tu equipo](docs/cliente.md). |
+| Unirte a un grupo existente | [Descarga el cliente y registra tu equipo](docs/cliente.md). |
 | Probar en una máquina | Compila ambos módulos y ejecuta la demo local de esta página. |
 | Administrar equipos | [Inicia el servidor](#administración-desde-el-navegador) y crea una invitación para cada equipo. |
 | Desplegar un servidor | [Docker, Kubernetes e Istio](docs/despliegue.md). |

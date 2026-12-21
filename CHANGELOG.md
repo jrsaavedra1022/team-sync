@@ -2,18 +2,22 @@
 
 ## Sin publicar
 
-- **"Al día" ya no es un aviso falso.** El cliente solo dice "Your folder is in sync." cuando cada equipo conectado confirma que tiene la misma lista de archivos, no queda nada pendiente y todo lo que la lista da por existente está en el disco. Mientras tanto muestra "Checking…" o "Syncing…", y si no logra confirmarlo dice con cuántos equipos. **Sync now** se queda en "Syncing…" hasta terminar de verdad y cierra con el resultado real.
-- Tras una reconexión, un equipo que acaba de terminar una tanda de descargas comprueba enseguida con los demás si le falta algo, en vez de esperar casi medio minuto.
-- La barra de avance tiene una fila para recibir y otra para enviar, con "X de N archivos", porcentaje y velocidad, y solo avanza, no retrocede.
-- Los textos bajo la barra y bajo **Check for updates** quedan centrados.
-- **Actualización desde el cliente.** En Ajustes, **Check for updates** consulta la última versión publicada en GitHub. Con **Update** descarga el jar, comprueba su SHA-256 y su versión, cierra el programa y lo abre otra vez con la versión nueva. Muestra el avance con una barra y el porcentaje real, y la ventana se abre sola al volver. Si la nueva no arranca, vuelve a la anterior. También se puede buscar desde la pantalla de acceso, sin iniciar sesión, y con `java -jar team-sync.jar update`.
-- La ventana muestra una barra de avance con el número de archivos y la velocidad de bajada y subida mientras sincroniza, y "Your folder is in sync." al terminar.
-- Sincronizar muchos archivos pequeños es más rápido: los archivos de un solo bloque no esperan al disco, la comprobación de la carpeta y del espacio libre se hace una vez por segundo y se descargan hasta 16 archivos a la vez.
-- La versión del cliente aparece abajo a la izquierda, también en la pantalla de acceso.
-- La ventana ya no se cierra al hacer clic fuera: se cierra con la X de arriba a la derecha o con Esc.
-- El servidor y la carpeta salen vacíos la primera vez, sin valores por defecto.
-- La página de descarga incluye una sección para crear tu usuario y contraseña y obtener el fragmento que va en la configuración del servidor. El cálculo se hace en el navegador.
-- Los nombres de archivo y carpeta pueden tener hasta 255 caracteres (antes 240), el máximo que admiten los sistemas de archivos, y la ruta completa hasta 1024.
+## 0.6.0
+
+### Sincronización
+
+- La ventana muestra el avance de subida y bajada, la velocidad y el tiempo restante estimado. El porcentaje queda por debajo del 100 % mientras haya archivos pendientes. El cliente confirma que la carpeta está al día cuando los inventarios de los equipos conectados coinciden y los archivos están presentes en disco.
+- El receptor adapta las solicitudes de bloques a la conexión. Puede descargar hasta 16 archivos a la vez, con un máximo conjunto de 32 solicitudes pendientes.
+- Las descargas de varios bloques fuerzan la escritura en disco cada 4 MiB y al terminar. Tras un corte se verifica el prefijo recibido y se vuelve a pedir lo que falte. La comprobación SHA-256 final se mantiene.
+- En Windows, el cliente vuelve a intentar la escritura de `status.json` si otro proceso lo tiene bloqueado. Las transferencias continúan. Las métricas se publican también sin abrir la bandeja.
+- Se acelera la sincronización de archivos pequeños. Los nombres admiten hasta 255 caracteres y las rutas hasta 1024, sujetos a los límites del sistema de archivos.
+
+### Instalación y actualización
+
+- La ventana muestra la versión instalada y permite buscar actualizaciones desde el acceso o los ajustes. El cliente verifica el SHA-256 y la versión del nuevo JAR antes de sustituirlo. Si el arranque falla, intenta recuperar la versión anterior.
+- Si tu versión aún no incluye **Check for updates**, cierra el cliente y sustituye únicamente `team-sync.jar` con el del ZIP. Conserva el perfil y la carpeta sincronizada. Se requiere Java 21.
+- La página de descarga muestra el tamaño y la huella del ZIP generado. Incluye un generador local de credenciales para servidores configurados con `SYNC_CONFIG`.
+- El servidor y la carpeta aparecen vacíos en el primer inicio. La ventana se cierra con la X o Esc y permite mostrar la contraseña al escribirla.
 
 ## 0.5.1
 

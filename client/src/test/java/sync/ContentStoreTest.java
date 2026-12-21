@@ -29,6 +29,24 @@ class ContentStoreTest {
   }
 
   @Test
+  void missingChecksumAfterCheckpointRequiresRetransmission() throws Exception {
+    var store = new ContentStore(home, 8 * MIB);
+    byte[] data = bytes(17 * BLOCK + 7);
+    String key = Client.hash(data);
+    var download = store.new Download(key);
+    for (int i = 0; i < 17; i++) assertFalse(download.accept(block(data, i * BLOCK)));
+    try (var sums = java.nio.channels.FileChannel.open(
+        home.resolve("partial/" + key + ".sha256"), StandardOpenOption.WRITE)) {
+      sums.truncate(16 * 32 + 7);
+    }
+    var resumed = store.new Download(key);
+    assertEquals(16 * BLOCK, resumed.offset());
+    assertFalse(resumed.accept(block(data, 16 * BLOCK)));
+    assertTrue(resumed.accept(block(data, 17 * BLOCK)));
+    assertEquals(key, digest(store.object(key)));
+  }
+
+  @Test
   void configurableBounds() {
     assertEquals(100L * 1024 * 1024, parseLimit("100"));
     assertEquals(4096L * 1024 * 1024, parseLimit("4096"));

@@ -33,6 +33,8 @@ Para distribuir el cliente, copia únicamente `team-sync.jar` a una máquina con
 
 ## Actualizar el cliente
 
+Si vienes de un cliente sin **Check for updates**, cierra la aplicación desde la bandeja, extrae el ZIP en una carpeta temporal y sustituye solo `team-sync.jar` en su ubicación habitual. Conserva el perfil, el índice y la carpeta de datos. Abre el cliente con Java 21 y comprueba que el número de versión coincida con el publicado. Evita ejecutar dos clientes con el mismo perfil.
+
 La versión instalada aparece abajo a la izquierda de la ventana. En la pantalla de acceso, a la derecha del pie, hay un enlace **Check for updates** que funciona sin iniciar sesión. Con perfil, en la configuración, **Check for updates** consulta la última versión publicada en GitHub. Si hay una nueva, el botón pasa a **Update to X**: descarga el jar, comprueba su SHA-256 y su versión, muestra una barra con el avance, cierra el programa y lo abre otra vez con su ventana, sin repetir el acceso. Si la versión nueva no arranca en unos segundos, vuelve a la anterior (queda una copia como `team-sync.jar.old`). El resultado se anota en `update.log` del perfil. Sin ventana: `java -jar team-sync.jar update`.
 
 Solo se ofrecen versiones publicadas como release de GitHub, y el cliente debe ejecutarse desde `team-sync.jar`. Con otra dirección de GitHub, usa `SYNC_UPDATE_REPO`.
@@ -120,3 +122,9 @@ java -jar client/build/libs/team-sync.jar
 | Se borró, movió o vació la carpeta | El cliente la recrea y la descarga de nuevo de los demás equipos. No se propaga como borrado. |
 
 Para revisar el estado usa `java -jar client/build/libs/team-sync.jar status` con el mismo perfil. Consulta [límites y limpieza](limites.md) y [seguridad](../SECURITY.md).
+
+## Interpretar el progreso
+
+La flecha ↓ indica recepción y ↑ indica envío. Cada fila muestra archivos terminados sobre el total, porcentaje, velocidad y, cuando hay suficientes datos, tiempo restante aproximado. El tiempo puede cambiar si varía la conexión o se solicitan más archivos. La confirmación de los inventarios puede tardar unos segundos después del último bloque.
+
+Comprueba que los equipos esperados estén conectados y que aparezca **Your folder is in sync.** Para automatizar la supervisión consulta [las métricas de status.json](limites.md#velocidad-y-tiempo-restante).

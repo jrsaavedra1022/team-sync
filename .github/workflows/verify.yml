@@ -151,8 +151,13 @@ jobs:
           set -euo pipefail
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "$IMAGE:$VERSION"
+          awk -v v="$VERSION" '/^## / {show = ($0 == "## " v); next} show' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          notes=(--generate-notes)
+          if grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"; then
+            notes=(--notes-file "$RUNNER_TEMP/notes.md")
+          fi
           gh release create "$TAG" build/release/* --verify-tag \
-            --title "Team Sync $VERSION" --generate-notes
+            --title "Team Sync $VERSION" "${notes[@]}"
           if [[ "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" == "$TAG" ]]; then
             docker tag "$IMAGE:$VERSION" "$IMAGE:latest"
             docker push "$IMAGE:latest"

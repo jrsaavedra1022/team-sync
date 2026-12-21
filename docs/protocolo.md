@@ -12,7 +12,7 @@ La API REST mantiene grupos y autentica dispositivos. Tras el alta, cada cliente
 | data | Entregar un bloque, su SHA-256, desplazamiento, longitud total e identificador del objeto. |
 | gone | Informar que la versión solicitada ya no está disponible para esa ruta. |
 
-El límite de trama es 320 KiB, incluyendo metadatos y cifrado. El primer bloque permite conocer el tamaño total. El receptor admite hasta cuatro solicitudes adelantadas por objeto y dos objetos activos. El flujo depende del orden de WebSocket. Se descartan respuestas fuera de posición o sin solicitud vigente. El contenido se lee por bloques desde una instantánea local inmutable. Los clientes negocian la versión completa por SHA-256, no un parche entre archivos diferentes.
+El límite de trama es 320 KiB, incluyendo metadatos y cifrado. El primer bloque permite conocer el tamaño total. El receptor empieza con una ventana objetivo de 12 bloques tras descubrir el tamaño. Cada ocho bloques ajusta ese objetivo entre 8 y 24 según la latencia de la primera respuesta y el ritmo de recepción. Reparte hasta 32 solicitudes entre un máximo de 16 descargas activas. Al incorporarse otras descargas la cuota por archivo puede bajar hasta dos bloques. El flujo depende del orden de WebSocket. Se descartan respuestas fuera de posición o sin solicitud vigente. El contenido se lee por bloques desde una instantánea local inmutable. Los clientes negocian la versión completa por SHA-256, no un parche entre archivos diferentes.
 
 ## Ediciones simultáneas
 
@@ -22,11 +22,11 @@ El cliente guarda las alternativas junto al archivo, con `.sync-conflict-` en el
 
 ## Estado duradero
 
-1. El cliente valida el tamaño, el desplazamiento, el cifrado autenticado y la huella del bloque. Mantiene los datos en `partial/<sha256>.part` y las huellas de los bloques completos en `partial/<sha256>.sha256`. El archivo compartido visible sigue intacto.
+1. El cliente valida el tamaño, el desplazamiento, el cifrado autenticado y la huella del bloque. Mantiene los datos en `partial/<sha256>.part` y las huellas de los bloques completos en `partial/<sha256>.sha256`. En descargas de varios bloques se fuerza la escritura a disco cada 16 bloques (4 MiB) y al finalizar. Tras un apagado inesperado puede ser necesario volver a pedir la parte aún sin persistir. El archivo compartido visible sigue intacto.
 2. Ante un corte, el siguiente intento relee el prefijo guardado y verifica cada bloque. Descarta la cola desde el primer bloque incompleto o dañado. El primer get usa el desplazamiento validado. Pueden volver a viajar los bloques en tránsito o aún no confirmados.
 3. Después del último bloque valida la huella esperada para todo el archivo y mueve el parcial a objects. Si la huella final falla descarta el parcial. Un origen con otra versión usa otro hash y comienza una descarga nueva.
 4. La publicación crea un temporal en el directorio de destino y comprueba nuevamente el contenido y la copia local antes del reemplazo atómico. La operación requiere un sistema de archivos compatible. Se conservan el índice de versiones, el diario de publicación y las copias de conflictos.
-5. La limpieza automática se detalla en [límites](limites.md). Supervisa el espacio privado. La reserva mínima de 128 MiB no es una cuota. Puede haber hasta dos descargas simultáneas, datos antiguos, objetos y temporales de publicación en el mismo disco.
+5. La limpieza automática se detalla en [límites](limites.md). Supervisa el espacio privado. La reserva mínima de 128 MiB no es una cuota. Puede haber hasta 16 descargas simultáneas, datos antiguos, objetos y temporales de publicación en el mismo disco.
 
 ## Compatibilidad
 

@@ -160,17 +160,17 @@ final class ContentStore {
     while (b.hasRemaining()) if (channel.read(b) < 0) throw new EOFException();
   }
 
-  private static void append(Path file, byte[] data) throws IOException {
+  private static void append(Path file, byte[] data, boolean checkpoint) throws IOException {
     try (var out = FileChannel.open(file, CREATE, APPEND, LinkOption.NOFOLLOW_LINKS)) {
       var b = ByteBuffer.wrap(data);
       while (b.hasRemaining()) out.write(b);
-      out.force(false);
+      if (checkpoint) out.force(false);
     }
   }
 
   /**
-   * Only a contiguous prefix with durable 32-byte checksums survives reconnection. A crash between
-   * the two appends costs at most one block.
+   * Recheck the contiguous prefix on resume. A power failure may lose the unflushed tail.
+   * A network disconnect alone does not discard blocks between checkpoints.
    */
   final class Download {
     private final Path target, part, ledger;
@@ -235,8 +235,11 @@ final class ContentStore {
         offset = block.size;
         return true;
       }
-      append(part, block.data);
-      if (block.data.length == BLOCK) append(ledger, HexFormat.of().parseHex(block.checksum));
+      long end = offset + block.data.length;
+      boolean checkpoint = end == total || end % (16L * BLOCK) == 0;
+      append(part, block.data, checkpoint);
+      if (block.data.length == BLOCK)
+        append(ledger, HexFormat.of().parseHex(block.checksum), checkpoint);
       offset += block.data.length;
       if (offset < total) return false;
       if (!key.equals(digest(part))) {
