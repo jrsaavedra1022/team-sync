@@ -86,6 +86,13 @@ def phase_large():
 
 
 if __name__ == "__main__":
+    # Stress tests trade throughput for fast startup. Measure sustained transfers
+    # with the JVM's normal compiler unless reproducing the original baseline.
+    if sys.argv[2:] not in ([], ["--tier1"]):
+        raise SystemExit("Usage: python tests/large.py [MiB] [--tier1]")
+    if "--tier1" not in sys.argv:
+        lab.JAVA = [arg for arg in lab.JAVA if not arg.startswith("-XX:TieredStopAtLevel=")]
+    print("JVM:", *lab.JAVA, flush=True)
     lab.N = 2
     lab.ONLY = []
     lab.PHASES = [phase_large]
