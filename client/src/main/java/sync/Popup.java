@@ -129,8 +129,10 @@ final class Popup extends JPanel {
       double up,
       int upDone,
       int upTotal,
-      double upFraction) {
-    static final Flow NONE = new Flow(0, 0, 1, 0, 0, 0, 0, 1);
+      double upFraction,
+      long downEta,
+      long upEta) {
+    static final Flow NONE = new Flow(0, 0, 1, 0, 0, 0, 0, 1, -1, -1);
 
     boolean receiving() {
       return left > 0 || (done > 0 && down >= 1024);
@@ -145,10 +147,12 @@ final class Popup extends JPanel {
     }
   }
 
-  private static String transferLabel(int done, int total, double fraction, double rate) {
+  static String transferLabel(int done, int total, double fraction, double rate, long eta) {
     if (total == 0) return speed(rate);
-    String count = done + " of " + total + (total == 1 ? " file" : " files");
-    return count + " · " + percent(fraction, done < total) + "% · " + speed(rate);
+    String label = done + "/" + total + " · " + percent(fraction, done < total) + "% · " + speed(rate);
+    if (eta <= 0 || done >= total) return label;
+    String time = eta < 60 ? eta + "s" : eta < 3600 ? (eta + 59) / 60 + "m" : (eta + 3599) / 3600 + "h";
+    return label + " · ~" + time + " left";
   }
 
   static long percent(double fraction, boolean pending) {
@@ -714,11 +718,11 @@ final class Popup extends JPanel {
     boolean showFlow = showDown || showUp;
     if (showDown) {
       int total = flow.done() + flow.left();
-      downText.setText("↓ " + transferLabel(flow.done(), total, flow.fraction(), flow.down()));
+      downText.setText("↓ " + transferLabel(flow.done(), total, flow.fraction(), flow.down(), flow.downEta()));
       downBar.set(total > 0 ? flow.fraction() : 0);
     }
     if (showUp) {
-      upText.setText("↑ " + transferLabel(flow.upDone(), flow.upTotal(), flow.upFraction(), flow.up()));
+      upText.setText("↑ " + transferLabel(flow.upDone(), flow.upTotal(), flow.upFraction(), flow.up(), flow.upEta()));
       upBar.set(flow.upTotal() > 0 ? flow.upFraction() : 0);
     }
     int rows = (showDown ? 1 : 0) + (showUp ? 1 : 0);

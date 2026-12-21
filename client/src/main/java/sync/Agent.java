@@ -24,15 +24,13 @@ final class Agent {
     }
   }
 
-  /** Bloques pedidos por adelantado en cada descarga, y tope entre todas ellas. */
-  static final int WINDOW = 8;
-
   static final int MAX_OUTSTANDING = 32;
   static final int MAX_ACTIVE = 16;
 
   static final class Transfer {
     final Index.Entry entry;
     final ContentStore.Download download;
+    final TransferMeter.Window window = new TransferMeter.Window();
     long requested;
     long lastProgress = System.nanoTime();
 
@@ -81,12 +79,22 @@ final class Agent {
   volatile int upDone, upTotal;
 
   volatile double upFraction;
+  final TransferMeter down = new TransferMeter();
+  final TransferMeter up = new TransferMeter();
   private double downPeak;
   private final UploadProgress uploads = new UploadProgress();
 
   /** Only requested files count. One entry per unfinished transfer, never per block. */
   static final class UploadProgress {
-    private final Map<Request, Double> partial = new HashMap<>();
+    private record Part(long end, long size) {}
+
+    long remaining() {
+      long bytes = 0;
+      for (Part part : partial.values()) bytes += part.size - part.end;
+      return bytes;
+    }
+
+    private final Map<Request, Part> partial = new HashMap<>();
     private int finished;
     private double peak;
     private long last;
@@ -98,7 +106,7 @@ final class Agent {
         partial.remove(request);
         finished++;
       } else {
-        partial.merge(request, (double) end / size, Math::max);
+        partial.merge(request, new Part(end, size), (a, b) -> a.end >= b.end ? a : b);
       }
     }
 
@@ -119,7 +127,7 @@ final class Agent {
     double fraction() {
       if (partial.isEmpty()) return peak = total() == 0 ? 0 : 1;
       double sum = finished;
-      for (double part : partial.values()) sum += part;
+      for (Part part : partial.values()) sum += (double) part.end / part.size;
       return peak = Math.max(peak, sum / total());
     }
   }
@@ -229,6 +237,14 @@ final class Agent {
             "upFraction", upFraction,
             "inSync", inSync,
             "syncNote", syncNote));
+    int window = active.values().stream().mapToInt(t -> t.window.blocks(active.size())).max().orElse(0);
+    m.put("transferMetrics", Map.of(
+        "downloadBytesPerSecond", down.rate,
+        "uploadBytesPerSecond", up.rate,
+        "downloadEtaSeconds", down.eta,
+        "uploadEtaSeconds", up.eta,
+        "windowBlocks", window,
+        "inFlightBlocks", outstanding()));
     m.put("onlinePeers", peers.size());
     // Contar recorre todo el índice: solo cuando cambió.
     if (counted != index.revision) {
@@ -480,9 +496,11 @@ final class Agent {
           flush();
           progress(now);
           verifySync(now);
-          if (now >= nextReport) {
+          // Short transfers can finish between two idle status reports.
+          boolean transferring = !active.isEmpty() || upDone < upTotal;
+          if (now >= nextReport || (transferring && nextReport - now > 1000)) {
             report(peers.isEmpty() ? "Waiting for other devices" : "Connected to group");
-            nextReport = now + 3000;
+            nextReport = now + (transferring ? 750 : 3000);
           }
           byte[] packet = inbox.poll(outbox.isEmpty() && !changed ? 180 : 5, TimeUnit.MILLISECONDS);
           for (int i = 0; packet != null && i < 64; i++) {
@@ -524,6 +542,8 @@ final class Agent {
         peers.clear();
         outbox.clear();
         uploads.clear();
+        down.reset();
+        up.reset();
         upDone = upTotal = 0;
         upFraction = 0;
         pending.clear();
@@ -903,6 +923,7 @@ final class Agent {
     var block = new ContentStore.Block(h.size, h.offset, data, h.checksum);
     boolean done = t.download.accept(block);
     t.lastProgress = System.nanoTime();
+    t.window.received(t.lastProgress);
     blocksReceived++;
     lastNews = System.currentTimeMillis();
     if (done) {
@@ -911,19 +932,19 @@ final class Agent {
       completed++;
       System.out.println("Received: " + r.path + " (" + h.size + " bytes)");
       accept(peer, t.entry);
-    } else requestWindow(r, t);
+    }
     pump();
   }
 
   // The ordered WebSocket keeps the receive buffer bounded to one block per frame.
-  void requestWindow(Request r, Transfer t) throws Exception {
+  private void requestWindow(Request r, Transfer t, int blocks) throws Exception {
     long end =
         t.download.total() < 0
             ? t.download.offset() + 1
             : Math.min(
-                t.download.total(), t.download.offset() + (long) WINDOW * ContentStore.BLOCK);
-    // Cada descarga pide siempre su primer bloque; el resto, mientras no haya demasiado en camino.
-    while (t.requested < end && (t.requested <= t.download.offset() || outstanding() < MAX_OUTSTANDING)) {
+                t.download.total(), t.download.offset() + (long) blocks * ContentStore.BLOCK);
+    while (t.requested < end && outstanding() < MAX_OUTSTANDING) {
+      t.window.requested(System.nanoTime());
       send(r.peer, new Header("get", t.entry, r.digest, t.requested, 0, null), new byte[0]);
       t.requested += ContentStore.BLOCK;
     }
@@ -960,6 +981,17 @@ final class Agent {
     upDone = uploads.finished;
     upTotal = uploads.total();
     upFraction = uploads.fraction();
+    long remaining = 0;
+    for (var t : active.values()) {
+      if (t.download.total() < 0) {
+        remaining = -1;
+        break;
+      }
+      remaining += t.download.total() - t.download.offset();
+    }
+    long tick = System.nanoTime();
+    down.sample(tick, rxBytes, leftFiles == active.size() ? remaining : -1);
+    up.sample(tick, txBytes, uploads.remaining());
   }
 
   void pump() throws Exception {
@@ -968,7 +1000,7 @@ final class Agent {
           pending.keySet().stream()
               .filter(r -> active.keySet().stream().noneMatch(x -> x.digest.equals(r.digest)))
               .findFirst();
-      if (next.isEmpty()) return;
+      if (next.isEmpty()) break;
       var r = next.get();
       var e = pending.get(r);
       if (e == null) continue;
@@ -990,7 +1022,13 @@ final class Agent {
       }
       var t = new Transfer(e, part);
       active.put(r, t);
-      requestWindow(r, t);
+    }
+    // Give each idle transfer a slot before filling the larger windows.
+    for (var item : active.entrySet())
+      requestWindow(item.getKey(), item.getValue(), 1);
+    for (var item : active.entrySet()) {
+      var t = item.getValue();
+      requestWindow(item.getKey(), t, t.window.blocks(active.size()));
     }
   }
 

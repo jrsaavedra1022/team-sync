@@ -46,9 +46,6 @@ final class Tray implements AutoCloseable, Popup.Host {
   private final MenuItem now = new MenuItem("Sync now");
   private final Timer timer;
   private volatile Agent agent;
-  private long lastRx, lastTx, lastTick;
-  private double down, up;
-  private Agent measured;
   private Mood shown;
   private int frame = -1;
 
@@ -233,33 +230,10 @@ final class Tray implements AutoCloseable, Popup.Host {
 
   /** Velocidad suavizada y avance de la tanda actual. */
   private Popup.Flow flow(Agent a) {
-    long now = System.nanoTime();
-    if (a == null) {
-      measured = null;
-      down = up = 0;
-      return Popup.Flow.NONE;
-    }
-    long rx = a.rxBytes, tx = a.txBytes;
-    if (a != measured) {
-      measured = a;
-      lastRx = rx;
-      lastTx = tx;
-      lastTick = now;
-      down = up = 0;
-    }
-    double seconds = (now - lastTick) / 1e9;
-    if (seconds >= 0.2) {
-      // Media móvil: la velocidad no salta a cada bloque.
-      down += 0.3 * ((rx - lastRx) / seconds - down);
-      up += 0.3 * ((tx - lastTx) / seconds - up);
-      lastRx = rx;
-      lastTx = tx;
-      lastTick = now;
-    }
-    if (down < 512) down = 0;
-    if (up < 512) up = 0;
+    if (a == null) return Popup.Flow.NONE;
     return new Popup.Flow(
-        a.doneFiles, a.leftFiles, a.fraction, down, up, a.upDone, a.upTotal, a.upFraction);
+        a.doneFiles, a.leftFiles, a.fraction, a.down.rate, a.up.rate,
+        a.upDone, a.upTotal, a.upFraction, a.down.eta, a.up.eta);
   }
 
   static Mood mood(boolean attached, boolean paused, String state, int busy) {

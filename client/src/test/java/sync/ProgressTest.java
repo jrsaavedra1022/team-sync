@@ -10,6 +10,36 @@ import org.junit.jupiter.api.io.TempDir;
 
 class ProgressTest {
   @Test
+  void estimatesOnlyWhileMoving() {
+    var meter = new TransferMeter();
+    meter.sample(0, 0, 3001);
+    assertEquals(-1, meter.eta);
+    meter.sample(500_000_000L, 500, 2501);
+    assertEquals(1000, meter.rate);
+    assertEquals(3, meter.eta);
+    meter.sample(1_000_000_000L, 1500, -1);
+    assertEquals(1300, meter.rate);
+    assertEquals(-1, meter.eta);
+    meter.sample(4_000_000_000L, 1500, 100);
+    assertEquals(0, meter.rate);
+    assertEquals(-1, meter.eta);
+    assertTrue(Popup.transferLabel(0, 1, .5, 1000, 3).endsWith("~3s left"));
+    assertFalse(Popup.transferLabel(1, 1, 1, 1000, 3).contains("left"));
+  }
+
+  @Test
+  void adaptsWithinGlobalBudget() {
+    var w = new TransferMeter.Window();
+    w.requested(0);
+    w.received(100);
+    for (int i = 1; i <= 80; i++) w.received(100 + i);
+    assertEquals(24, w.blocks(1));
+    assertEquals(2, w.blocks(16));
+    for (int i = 1; i <= 80; i++) w.received(180 + 100L * i);
+    assertEquals(8, w.blocks(1));
+  }
+
+  @Test
   void largeFileAndRetry() {
     var p = new Agent.UploadProgress();
     var a = new Agent.Request("a", "big", "hash");
@@ -21,6 +51,7 @@ class ProgressTest {
     assertEquals(.75, p.fraction());
     p.sent(b, 10, 100, 3);
     assertEquals(2, p.total());
+    assertEquals(115, p.remaining());
     assertEquals(.75, p.fraction());
     p.sent(a, 100, 100, 4);
     assertTrue(p.fraction() < 1);
@@ -38,8 +69,8 @@ class ProgressTest {
   void showSlowTransfersAndAvoidPrematureCompletion() {
     assertEquals(99, Popup.percent(.9999, true));
     assertEquals(100, Popup.percent(1, false));
-    assertTrue(new Popup.Flow(0, 0, 0, 0, 10, 0, 1, .1).sending());
-    assertFalse(new Popup.Flow(0, 0, 0, 5000, 5000, 0, 0, 0).active());
+    assertTrue(new Popup.Flow(0, 0, 0, 0, 10, 0, 1, .1, -1, 9).sending());
+    assertFalse(new Popup.Flow(0, 0, 0, 5000, 5000, 0, 0, 0, -1, -1).active());
   }
 
   @Test

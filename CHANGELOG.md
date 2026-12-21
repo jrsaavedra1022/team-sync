@@ -2,12 +2,15 @@
 
 ## Sin publicar
 
+- El cliente ajusta las solicitudes de bloques a la conexión y agrupa las sincronizaciones a disco cada 4 MiB en archivos de varios bloques. Al reanudar verifica el prefijo recibido.
+- La bandeja muestra el tiempo estimado de subida y bajada. Las métricas también están en `status.json` sin necesidad de abrir la ventana.
+
 - La subida muestra el avance de cada archivo por bloques solicitados. Los porcentajes pendientes se limitan al 99 % y la velocidad se expresa en KiB/s o MiB/s.
 - El cliente vuelve a intentar la escritura de `status.json` si Windows bloquea el archivo. La transferencia sigue activa. Los archivos omitidos o con problemas impiden confirmar que todo está sincronizado.
 
 - **"Al día" ya no es un aviso falso.** El cliente solo dice "Your folder is in sync." cuando cada equipo conectado confirma que tiene la misma lista de archivos, no queda nada pendiente y todo lo que la lista da por existente está en el disco. Mientras tanto muestra "Checking…" o "Syncing…", y si no logra confirmarlo dice con cuántos equipos. **Sync now** se queda en "Syncing…" hasta terminar de verdad y cierra con el resultado real.
 - Tras una reconexión, un equipo que acaba de terminar una tanda de descargas comprueba enseguida con los demás si le falta algo, en vez de esperar casi medio minuto.
-- La barra de avance tiene una fila para recibir y otra para enviar, con "X de N archivos", porcentaje y velocidad, y solo avanza, no retrocede.
+- La barra de avance tiene una fila para recibir y otra para enviar, con "X/N", porcentaje y velocidad, y solo avanza, no retrocede.
 - Los textos bajo la barra y bajo **Check for updates** quedan centrados.
 - **Actualización desde el cliente.** En Ajustes, **Check for updates** consulta la última versión publicada en GitHub. Con **Update** descarga el jar, comprueba su SHA-256 y su versión, cierra el programa y lo abre otra vez con la versión nueva. Muestra el avance con una barra y el porcentaje real, y la ventana se abre sola al volver. Si la nueva no arranca, vuelve a la anterior. También se puede buscar desde la pantalla de acceso, sin iniciar sesión, y con `java -jar team-sync.jar update`.
 - La ventana muestra una barra de avance con el número de archivos y la velocidad de bajada y subida mientras sincroniza, y "Your folder is in sync." al terminar.

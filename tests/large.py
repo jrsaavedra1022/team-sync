@@ -52,10 +52,17 @@ def transfer(i, size):
     start = time.monotonic()
     stage.rename(source)
     samples = set()
+    windows = set()
 
     def arrived():
         up = status(i).get("progress", {})
-        down = status(other).get("progress", {})
+        receiver = status(other)
+        down = receiver.get("progress", {})
+        metrics = receiver["transferMetrics"]
+        if not (0 <= metrics["windowBlocks"] <= 24 and 0 <= metrics["inFlightBlocks"] <= 32):
+            raise ValueError(f"Invalid block budget: {metrics}")
+        if metrics["windowBlocks"]:
+            windows.add(metrics["windowBlocks"])
         samples.add((round(up.get("upFraction", 0), 3), round(down.get("fraction", 0), 3)))
         return dest.exists()
 
@@ -64,7 +71,7 @@ def transfer(i, size):
     for path in (source, dest):
         verify(path, digest.digest())
     print(f"{i}->{other}: {size} MiB, {elapsed:.2f}s, {size / elapsed:.2f} MiB/s, "
-          f"SHA-256 OK {digest.hexdigest()}, up/down samples {sorted(samples)[:15]}", flush=True)
+          f"SHA-256 OK {digest.hexdigest()}, windows {sorted(windows)}, up/down samples {sorted(samples)[:15]}", flush=True)
     wait_for(lambda: ready(i + 1), 90)
     return name, digest.digest()
 
