@@ -145,6 +145,12 @@ final class Popup extends JPanel {
     }
   }
 
+  private static String transferLabel(int done, int total, double fraction, double rate) {
+    if (total == 0) return speed(rate);
+    String count = done + " of " + total + (total == 1 ? " file" : " files");
+    return count + " · " + percent(fraction, done < total) + "% · " + speed(rate);
+  }
+
   static long percent(double fraction, boolean pending) {
     return Math.min(pending ? 99 : 100, Math.round(fraction * 100));
   }
@@ -708,18 +714,11 @@ final class Popup extends JPanel {
     boolean showFlow = showDown || showUp;
     if (showDown) {
       int total = flow.done() + flow.left();
-      downText.setText(
-          "↓ " + (total > 0 ? flow.done() + " of " + total + " files · " + percent(flow.fraction(), flow.left() > 0) + "% · " : "")
-              + speed(flow.down()));
+      downText.setText("↓ " + transferLabel(flow.done(), total, flow.fraction(), flow.down()));
       downBar.set(total > 0 ? flow.fraction() : 0);
     }
     if (showUp) {
-      upText.setText(
-          "↑ "
-              + (flow.upTotal() > 0
-                  ? flow.upDone() + " of " + flow.upTotal() + " files · " + percent(flow.upFraction(), flow.upDone() < flow.upTotal()) + "% · "
-                  : "")
-              + speed(flow.up()));
+      upText.setText("↑ " + transferLabel(flow.upDone(), flow.upTotal(), flow.upFraction(), flow.up()));
       upBar.set(flow.upTotal() > 0 ? flow.upFraction() : 0);
     }
     int rows = (showDown ? 1 : 0) + (showUp ? 1 : 0);

@@ -14,9 +14,20 @@ def status(i):
     return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
 
 
-def ready():
-    return all(status(i).get("progress", {}).get("inSync") and status(i).get("onlinePeers") == 1
-               for i in (1, 2))
+def ready(count):
+    for i in (1, 2):
+        report = status(i)
+        if report.get("files") != count or report.get("onlinePeers") != 1:
+            return False
+        if report.get("problems") or not report.get("progress", {}).get("inSync"):
+            return False
+    return True
+
+
+def verify(path, expected):
+    with path.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").digest() != expected:
+            raise ValueError(f"SHA-256 mismatch: {path.name}")
 
 
 def wait_for(condition, seconds):
@@ -51,15 +62,10 @@ def transfer(i, size):
     wait_for(arrived, 300)
     elapsed = time.monotonic() - start
     for path in (source, dest):
-        with path.open("rb") as stream:
-            check = hashlib.sha256()
-            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                check.update(chunk)
-            if check.digest() != digest.digest():
-                raise ValueError(f"SHA-256 mismatch: {path.name}")
+        verify(path, digest.digest())
     print(f"{i}->{other}: {size} MiB, {elapsed:.2f}s, {size / elapsed:.2f} MiB/s, "
           f"SHA-256 OK {digest.hexdigest()}, up/down samples {sorted(samples)[:15]}", flush=True)
-    wait_for(ready, 90)
+    wait_for(lambda: ready(i + 1), 90)
     return name, digest.digest()
 
 
@@ -67,6 +73,7 @@ def phase_large():
     size = int(sys.argv[1]) if len(sys.argv) > 1 else 128
     if not 1 <= size <= 500 or shutil.disk_usage(lab.work).free < (size * 9 + 384) * 1024**2:
         raise SystemExit("Use 1-500 MiB and ensure enough free space for two copies and caches")
+    wait_for(lambda: ready(1), 90)
     expected = dict(transfer(i, size) for i in (1, 2))
     expected["hola.txt"] = hashlib.sha256(b"hola").digest()
     for i in (1, 2):
@@ -74,12 +81,7 @@ def phase_large():
         if names != set(expected):
             raise ValueError(f"Unexpected final inventory: {names ^ set(expected)}")
         for name, digest in expected.items():
-            with (lab.folder(i) / name).open("rb") as stream:
-                check = hashlib.sha256()
-                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                    check.update(chunk)
-                if check.digest() != digest:
-                    raise ValueError(f"Final hash mismatch: {name}")
+            verify(lab.folder(i) / name, digest)
     print("Both inventories confirmed", flush=True)
 
 
@@ -94,4 +96,3 @@ if __name__ == "__main__":
             if process is not None:
                 process.wait(timeout=20)
         shutil.rmtree(lab.work)
-

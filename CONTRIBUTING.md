@@ -17,8 +17,11 @@ Consulta la [guía de publicación](docs/publicacion.md) para crear una versión
 python3 tests/panel.py
 PILOT_TLS=1 python3 tests/pilot.py
 PILOT_TLS=1 PILOT_LARGE=1 python3 tests/pilot.py
+python3 tests/large.py 128
 git diff --check
 ```
+
+La prueba opcional `tests/large.py` usa dos perfiles y un servidor locales. El argumento indica los MiB por archivo (1 a 500). Para 128 MiB reserva al menos 1,6 GiB libres. Mide desde la aparición en origen hasta la publicación en destino, sin incluir la generación ni la comprobación posterior de SHA-256. Verifica los dos inventarios y espera confirmación de ambos clientes. La velocidad local no predice el rendimiento por Internet.
 
 En Windows ejecuta `.\gradlew.bat build` y establece las variables en PowerShell antes de ejecutar Python. La prueba grande genera datos aleatorios, detiene por la fuerza únicamente el servidor hijo del laboratorio, lo reinicia y compara el desplazamiento y la huella final. Nunca apunta a un servidor compartido. Ejecuta sin optimizaciones de Python para conservar las aserciones.
 
