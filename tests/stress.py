@@ -723,6 +723,10 @@ PHASES = [phase_types, phase_updates, phase_deletes, phase_renames, phase_empty_
 
 
 def main():
+    global server_jar, client_jar
+    # Keep running JVMs independent of subsequent Gradle builds.
+    server_jar = Path(shutil.copy2(server_jar, work))
+    client_jar = Path(shutil.copy2(client_jar, work))
     log(f"{N} clientes en {work}")
     users = []
     for i in range(1, N + 1):

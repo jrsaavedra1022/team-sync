@@ -81,8 +81,48 @@ final class Agent {
   volatile int upDone, upTotal;
 
   volatile double upFraction;
-  private double downPeak, upPeak;
-  private int announcedFiles, servedFiles;
+  private double downPeak;
+  private final UploadProgress uploads = new UploadProgress();
+
+  /** Only requested files count. One entry per unfinished transfer, never per block. */
+  static final class UploadProgress {
+    private final Map<Request, Double> partial = new HashMap<>();
+    private int finished;
+    private double peak;
+    private long last;
+
+    void sent(Request request, long end, long size, long now) {
+      if (partial.isEmpty() && finished > 0 && (now - last > 3000 || peak >= 1)) clear();
+      last = now;
+      if (end >= size) {
+        partial.remove(request);
+        finished++;
+      } else {
+        partial.merge(request, (double) end / size, Math::max);
+      }
+    }
+
+    void expire(long now) {
+      if (now - last > 3000 && total() > 0) clear();
+    }
+
+    void clear() {
+      partial.clear();
+      finished = 0;
+      peak = 0;
+    }
+
+    int total() {
+      return finished + partial.size();
+    }
+
+    double fraction() {
+      if (partial.isEmpty()) return peak = total() == 0 ? 0 : 1;
+      double sum = finished;
+      for (double part : partial.values()) sum += part;
+      return peak = Math.max(peak, sum / total());
+    }
+  }
   /** Comprobación de que todos los equipos conectados tienen lo mismo. */
   volatile boolean inSync;
 
@@ -95,7 +135,6 @@ final class Agent {
   private long verifyAt;
   private final Map<String, Long> verified = new HashMap<>();
   private final Map<String, String> owed = new HashMap<>();
-  private long lastServed;
   /** Bytes recibidos y enviados desde que arrancó; la ventana calcula la velocidad. */
   volatile long rxBytes, txBytes;
   /** Cuándo terminó la última tanda, o 0. */
@@ -187,6 +226,7 @@ final class Agent {
             "txBytes", txBytes,
             "upDone", upDone,
             "upTotal", upTotal,
+            "upFraction", upFraction,
             "inSync", inSync,
             "syncNote", syncNote));
     m.put("onlinePeers", peers.size());
@@ -417,13 +457,13 @@ final class Agent {
               send(peer, new Header("fetch", null, ""), new byte[0]);
             }
           }
+          flush();
+          progress(now);
+          verifySync(now);
           if (now >= nextReport) {
             report(peers.isEmpty() ? "Waiting for other devices" : "Connected to group");
             nextReport = now + 3000;
           }
-          flush();
-          progress(now);
-          verifySync(now);
           byte[] packet = inbox.poll(outbox.isEmpty() && !changed ? 180 : 5, TimeUnit.MILLISECONDS);
           for (int i = 0; packet != null && i < 64; i++) {
             space.release(packet.length);
@@ -463,6 +503,9 @@ final class Agent {
         }
         peers.clear();
         outbox.clear();
+        uploads.clear();
+        upDone = upTotal = 0;
+        upFraction = 0;
         pending.clear();
         active.clear();
         take();
@@ -596,11 +639,22 @@ final class Agent {
     return pending.isEmpty() && active.isEmpty() && outbox.isEmpty() && now - lastNews > 2500;
   }
 
+  private boolean hasIssues() {
+    return !index.warnings.isEmpty() || !index.blocked.isEmpty()
+        || !index.problems.isEmpty() || !oversized.isEmpty();
+  }
+
   /**
    * "Al día" solo se afirma cuando cada equipo conectado confirma que tiene la misma lista y
    * nada pendiente. Mientras tanto la ventana dice que está comprobando.
    */
   private void verifySync(long now) throws Exception {
+    if (hasIssues()) {
+      verifySent = false;
+      inSync = false;
+      syncNote = "Some items could not be synced.";
+      return;
+    }
     if (peers.isEmpty() || !settled(now)) {
       verifySent = false;
       inSync = false;
@@ -678,9 +732,7 @@ final class Agent {
             .toList();
     if (ordered.isEmpty()) return;
     var queue = outbox.computeIfAbsent(peer, k -> new LinkedHashSet<>());
-    // Cada archivo nuevo que se anuncia a un equipo es algo que ese equipo va a pedir.
-    for (var e : ordered)
-      if (queue.add(e.path()) && !deleted.test(e) && !folder.test(e)) announcedFiles++;
+    for (var e : ordered) queue.add(e.path());
   }
 
   void send(String peer, Header head, byte[] data) throws Exception {
@@ -735,7 +787,7 @@ final class Agent {
     if (h != null && "verify".equals(h.kind)) {
       if (index.summary().equals(h.digest)) {
         // Misma lista. Solo se confirma cuando este equipo tampoco tiene nada pendiente.
-        if (settled(System.currentTimeMillis())) send(peer, new Header("verified", null, h.digest), new byte[0]);
+        if (!hasIssues() && settled(System.currentTimeMillis())) send(peer, new Header("verified", null, h.digest), new byte[0]);
         else owed.put(peer, h.digest);
       } else if (System.currentTimeMillis() >= nextExchange
           && !index.summary().equals(h.digest)
@@ -789,16 +841,17 @@ final class Agent {
             block = null;
           }
           if (block != null) {
-            txBytes += block.data().length;
-            lastServed = System.currentTimeMillis();
-            if (block.offset() + block.data().length >= block.size()) servedFiles++;
-          }
-          if (block != null)
             send(
                 peer,
                 new Header("data", local, h.digest, block.offset(), block.size(), block.checksum()),
                 block.data());
-          else send(peer, new Header("gone", entry, h.digest), new byte[0]);
+            txBytes += block.data().length;
+            uploads.sent(
+                new Request(peer, entry.path(), h.digest),
+                block.offset() + block.data().length,
+                block.size(),
+                System.currentTimeMillis());
+          } else send(peer, new Header("gone", entry, h.digest), new byte[0]);
         } else send(peer, new Header("gone", entry, h.digest), new byte[0]);
       }
       case "gone" -> {
@@ -883,16 +936,10 @@ final class Agent {
       downPeak = 0;
       finishedAt = now;
     }
-    int sent = servedFiles, planned = Math.max(announcedFiles, servedFiles);
-    upDone = sent;
-    upTotal = planned;
-    upPeak = Math.max(upPeak, planned == 0 ? 0 : Math.min(1, (double) sent / planned));
-    upFraction = planned == 0 ? 1 : upPeak;
-    if (planned > 0 && now - lastServed > 3000 && now - lastNews > 3000) {
-      announcedFiles = servedFiles = 0;
-      upDone = upTotal = 0;
-      upPeak = 0;
-    }
+    uploads.expire(now);
+    upDone = uploads.finished;
+    upTotal = uploads.total();
+    upFraction = uploads.fraction();
   }
 
   void pump() throws Exception {

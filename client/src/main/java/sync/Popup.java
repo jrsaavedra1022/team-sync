@@ -133,11 +133,11 @@ final class Popup extends JPanel {
     static final Flow NONE = new Flow(0, 0, 1, 0, 0, 0, 0, 1);
 
     boolean receiving() {
-      return left > 0 || down >= 1024;
+      return left > 0 || (done > 0 && down >= 1024);
     }
 
     boolean sending() {
-      return up >= 1024;
+      return upTotal > upDone || (upTotal > 0 && up >= 1024);
     }
 
     boolean active() {
@@ -145,10 +145,14 @@ final class Popup extends JPanel {
     }
   }
 
+  static long percent(double fraction, boolean pending) {
+    return Math.min(pending ? 99 : 100, Math.round(fraction * 100));
+  }
+
   static String speed(double bytesPerSecond) {
     return bytesPerSecond < 1024 * 1024
-        ? String.format(java.util.Locale.ROOT, "%.0f KB/s", bytesPerSecond / 1024)
-        : String.format(java.util.Locale.ROOT, "%.1f MB/s", bytesPerSecond / 1024 / 1024);
+        ? String.format(java.util.Locale.ROOT, "%.0f KiB/s", bytesPerSecond / 1024)
+        : String.format(java.util.Locale.ROOT, "%.1f MiB/s", bytesPerSecond / 1024 / 1024);
   }
 
   /** Barra de avance con las esquinas redondas. */
@@ -705,7 +709,7 @@ final class Popup extends JPanel {
     if (showDown) {
       int total = flow.done() + flow.left();
       downText.setText(
-          "↓ " + (total > 0 ? flow.done() + " of " + total + " files · " + Math.round(flow.fraction() * 100) + "% · " : "")
+          "↓ " + (total > 0 ? flow.done() + " of " + total + " files · " + percent(flow.fraction(), flow.left() > 0) + "% · " : "")
               + speed(flow.down()));
       downBar.set(total > 0 ? flow.fraction() : 0);
     }
@@ -713,7 +717,7 @@ final class Popup extends JPanel {
       upText.setText(
           "↑ "
               + (flow.upTotal() > 0
-                  ? flow.upDone() + " of " + flow.upTotal() + " files · " + Math.round(flow.upFraction() * 100) + "% · "
+                  ? flow.upDone() + " of " + flow.upTotal() + " files · " + percent(flow.upFraction(), flow.upDone() < flow.upTotal()) + "% · "
                   : "")
               + speed(flow.up()));
       upBar.set(flow.upTotal() > 0 ? flow.upFraction() : 0);
