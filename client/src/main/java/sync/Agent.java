@@ -253,8 +253,8 @@ final class Agent {
     m.put("problems", problems);
     m.put("pendingRequests", pending.size());
     m.put("maxFileMiB", FILE_LIMIT / ContentStore.MIB);
-    m.put("skippedLocal", index.warnings);
-    m.put("skippedRemote", oversized.keySet());
+    m.put("skippedLocal", List.copyOf(index.warnings));
+    m.put("skippedRemote", List.copyOf(oversized.keySet()));
     m.put(
         "transfers",
         active.entrySet().stream()
@@ -271,13 +271,7 @@ final class Agent {
     m.put("blocksReceived", blocksReceived);
     m.put("resumedBytes", resumedBytes);
     m.put("conflicts", conflicts);
-    // El archivo de estado solo se reescribe cuando hay algo nuevo.
-    var content = new LinkedHashMap<>(m);
-    content.remove("time");
-    if (!content.equals(written)) {
-      written = content;
-      save(HOME.resolve("status.json"), JSON.writerWithDefaultPrettyPrinter().writeValueAsBytes(m));
-    }
+    statusFile.publish(m);
     if (socket != null && !socket.isOutputClosed() && System.currentTimeMillis() >= nextStats) {
       nextStats = System.currentTimeMillis() + 10000;
       var stats =
@@ -305,7 +299,33 @@ final class Agent {
   private long nextCleanup;
   private long counted = -1, files;
   private List<String> conflicts = List.of();
-  private Map<String, Object> written;
+  private final StatusFile statusFile = new StatusFile(HOME.resolve("status.json"));
+
+  /** A Windows reader can lock the status file. Never interrupt a transfer over telemetry. */
+  static final class StatusFile {
+    private final Path path;
+    private Map<String, Object> written;
+    private boolean warned;
+
+    StatusFile(Path path) {
+      this.path = path;
+    }
+
+    void publish(Map<String, Object> status) {
+      var content = new LinkedHashMap<>(status);
+      content.remove("time");
+      if (!warned && content.equals(written)) return;
+      byte[] bytes = JSON.writerWithDefaultPrettyPrinter().writeValueAsBytes(status);
+      try {
+        saveFast(path, bytes);
+        written = content;
+        warned = false;
+      } catch (IOException e) {
+        if (!warned) System.err.println("Cannot update status.json. Will retry on the next report.");
+        warned = true;
+      }
+    }
+  }
   /** Lo que no se está sincronizando y por qué, para mostrarlo en la ventana. */
   volatile List<String> problems = List.of();
 

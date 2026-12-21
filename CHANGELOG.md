@@ -2,6 +2,9 @@
 
 ## Sin publicar
 
+- La subida muestra el avance de cada archivo por bloques solicitados. Los porcentajes pendientes se limitan al 99 % y la velocidad se expresa en KiB/s o MiB/s.
+- El cliente vuelve a intentar la escritura de `status.json` si Windows bloquea el archivo. La transferencia sigue activa. Los archivos omitidos o con problemas impiden confirmar que todo está sincronizado.
+
 - **"Al día" ya no es un aviso falso.** El cliente solo dice "Your folder is in sync." cuando cada equipo conectado confirma que tiene la misma lista de archivos, no queda nada pendiente y todo lo que la lista da por existente está en el disco. Mientras tanto muestra "Checking…" o "Syncing…", y si no logra confirmarlo dice con cuántos equipos. **Sync now** se queda en "Syncing…" hasta terminar de verdad y cierra con el resultado real.
 - Tras una reconexión, un equipo que acaba de terminar una tanda de descargas comprueba enseguida con los demás si le falta algo, en vez de esperar casi medio minuto.
 - La barra de avance tiene una fila para recibir y otra para enviar, con "X de N archivos", porcentaje y velocidad, y solo avanza, no retrocede.
